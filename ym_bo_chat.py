@@ -70,7 +70,7 @@ def live2d_models():
         meta = _live2d_json(m, "meta.json") if _ID_RE.match(m) else None
         if meta and os.path.exists(os.path.join(LIVE2D_DIR, m, "model3.json")):
             out.append((m, str(meta.get("name") or m)))
-    order = ["akari", "hiyori", "haru", "mao", "rice", "mark", "hijiki", "wanko"]
+    order = ["hiyori", "akari", "haru", "mao", "rice", "mark", "hijiki", "wanko"]
     return sorted(out, key=lambda x: (order.index(x[0]) if x[0] in order else 99, x[0]))
 
 
@@ -140,7 +140,7 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
          "description": "글 속 주소의 제목·설명을 이 서버가 읽어 와 보여 줍니다 (공개 인터넷 주소만, 그림 제외)."},
         {"key": "FLOAT", "label": "떠 있는 📚 독서도우미·채팅 창", "type": "checkbox", "default": True,
          "description": "오른쪽 아래 📚 단추로 어느 메뉴에서든 🏠 방(독서도우미)·전체 방에서 바로 대화합니다. 채팅 탭을 볼 때는 숨습니다."},
-        {"key": "LIVE2D", "label": "📚 도우미 캐릭터 (Live2D)", "type": "select", "default": "akari",
+        {"key": "LIVE2D", "label": "📚 도우미 캐릭터 (Live2D)", "type": "select", "default": "hiyori",
          "options": [{"value": m, "label": n} for m, n in live2d_models()] + [{"value": "off", "label": "끄기 (📚 단추만)"}],
          "description": "떠 있는 창의 📚 단추 대신 움직이는 캐릭터를 띄웁니다. 그리는 라이브러리는 Live2D 공식·jsDelivr에서 받습니다. "
                         "아카리 말고는 Live2D Inc. 샘플 (Live2D 무상 제공 머티리얼 사용 허락 계약 · 샘플 데이터 이용 약관) - 플러그인 live2d/README.md"},
