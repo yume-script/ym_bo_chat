@@ -1,0 +1,11 @@
+/* BO 채팅 홈 위젯 - Shadow DOM 안. 색은 코어 테마 변수(--app-*)를 따른다. */
+:host { display: block; }
+.ybw { padding: 0.9rem 1rem; border-radius: 12px; background: var(--app-bg-card, #1e1e2e); color: var(--app-text-primary, #eee); font-family: inherit; }
+.ybw-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
+.ybw-title { font-weight: 700; }
+.ybw-count { background: #ef4444; color: #fff; border-radius: 999px; padding: 0.05rem 0.55rem; font-size: 0.75rem; font-weight: 700; }
+.ybw-list { list-style: none; margin: 0 0 0.6rem; padding: 0; display: flex; flex-direction: column; gap: 0.3rem; }
+.ybw-list li { font-size: 0.82rem; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ybw-who { color: var(--app-text-muted, #aaa); margin-right: 0.35rem; }
+.ybw-empty { color: var(--app-text-muted, #aaa); }
+.ybw-open { border: 0; border-radius: 999px; padding: 0.4rem 1rem; cursor: pointer; background: var(--app-accent, #5b8def); color: #fff; font: inherit; font-size: 0.82rem; }

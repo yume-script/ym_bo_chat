@@ -259,3 +259,28 @@ def test_profile_saved_locally_when_relay_down(relay):
     r = fakecore.act(p, "profile_save", {"nick": "혼자", "bio": "hi"})
     assert r["ok"] and "다른 서버에 알리지 못했" in r["warning"]
     assert fakecore.act(p, "me")["bio"] == "hi"
+
+
+def test_unread_counts_others_and_widget(relay):
+    p, mod = make(relay, ROOMS="전체,만화")
+    assert p.get_dashboard_data("general")["items"][0]["widget_type"] == "ym_bo_chat"
+    js = fakecore.act(p, "watch_js")
+    assert js["ok"] and "__ybcWatch" in js["js"]
+    mine = fakecore.act(p, "send", {"room": "전체", "text": "내 글"})["message"]
+    relay.users["o"] = "t"
+    relay.add("o", {"room": "전체", "nick": "철수", "text": "안녕", "server": "b.net"})
+    relay.add("o", {"room": "만화", "nick": "철수", "text": "만화 얘기 " * 20, "server": "b.net"})
+    hub = p.hub()
+    hub.fetch("전체"); hub.fetch("만화")
+    u = fakecore.act(p, "unread", {"after": 0})
+    assert u["count"] == 2 and u["rooms"] == {"전체": 1, "만화": 1} and u["latest"] == 3 and u["me"] == "admin"
+    assert [m["nick"] for m in u["preview"]] == ["관리자", "철수", "철수"] and len(u["preview"][-1]["text"]) == 80
+    assert fakecore.act(p, "unread", {"after": 2})["count"] == 1
+    assert fakecore.act(p, "unread", {"after": 3})["count"] == 0
+    # 같은 서버의 다른 사람이 쓴 글은 새 글로 센다
+    fakecore.SESSION.update(username="kim", role="user")
+    fakecore.act(p, "nick", {"nick": "김씨"})
+    assert fakecore.act(p, "unread", {"after": 0})["count"] == 3
+    fakecore.PLUGIN_CONFIG["ym_bo_chat"]["CHAT_ENABLED"] = False
+    assert fakecore.act(p, "unread", {})["enabled"] is False
+    assert mine["id"] == 1
