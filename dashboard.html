@@ -1,19 +1,15 @@
-<!-- BO 채팅 홈 위젯: 작은 채팅창 (🏠 개인서버 방·전체). 독서도우미도 여기서 부를 수 있다.
-     이 위젯이 왼쪽 메뉴 '채팅'의 새 글 배지 감시도 켠다 -->
+<!-- BO 채팅 홈 위젯: 지금 접속 중 + 채팅에서 나눈 책. 이 위젯이 왼쪽 메뉴 '채팅' 새 글 배지 감시와 떠 있는 📚 창도 켠다 -->
 <section class="ybw" aria-label="BO 채팅">
   <div class="ybw-head">
     <span class="ybw-title">💬 BO 채팅</span>
     <span class="ybw-count" hidden></span>
     <span class="ybw-sp"></span>
-    <button type="button" class="ybw-open" title="채팅 탭에서 크게 보기">크게 ↗</button>
+    <span class="ybw-online" hidden></span>
   </div>
-  <div class="ybw-rooms"></div>
-  <div class="ybw-list"><div class="ybw-empty">불러오는 중...</div></div>
-  <div class="ybw-typing" hidden></div>
-  <div class="ybw-note" hidden></div>
-  <form class="ybw-form" autocomplete="off">
-    <button type="button" class="ybw-bot" title="독서도우미 부르기" hidden>📚</button>
-    <input class="ybw-input" maxlength="300" placeholder="메시지 (Enter 보내기)">
-    <button type="submit" class="ybw-send">보내기</button>
-  </form>
+  <div class="ybw-sub">📚 채팅에서 나눈 책</div>
+  <div class="ybw-books"><div class="ybw-empty">불러오는 중...</div></div>
+  <div class="ybw-btns">
+    <button type="button" class="ybw-open">채팅 열기</button>
+    <button type="button" class="ybw-float" hidden>📚 도우미와 대화</button>
+  </div>
 </section>

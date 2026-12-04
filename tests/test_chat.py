@@ -765,5 +765,37 @@ def test_older_messages(relay):
 def test_home_widget_files():
     html = open(os.path.join(ROOT, "dashboard.html"), encoding="utf-8").read()
     js = open(os.path.join(ROOT, "dashboard.js"), encoding="utf-8").read()
-    assert "ybw-input" in html and "ybw-bot" in html
-    assert "'send'" in js and "'list'" in js and "innerHTML" not in js
+    assert "ybw-books" in html and "ybw-online" in html and "ybw-float" in html
+    assert "'home'" in js and "openBookDetail" in js and "innerHTML" not in js
+    fl = open(os.path.join(ROOT, "float.js"), encoding="utf-8").read()
+    fh = open(os.path.join(ROOT, "float.html"), encoding="utf-8").read()
+    assert "ybf-fab" in fh and "ybw-input" in fh and "ybw-bot" in fh
+    assert "'send'" in fl and "'list'" in fl and "__ybcFloat" in fl and "shadowRoot" not in fl
+
+
+def test_home_and_float(relay):
+    p, mod = make(relay)
+    # 떠 있는 창: 기본으로 켜짐, 감시(unread)가 알려 주면 float_js로 받는다
+    assert fakecore.act(p, "unread", {})["float"] is True
+    f = fakecore.act(p, "float_js")
+    assert f["ok"] and "__ybcFloat" in f["js"] and "ybf-fab" in f["html"] and ".ybf-fab" in f["css"]
+    # 홈: 나눈 책 없음
+    h = fakecore.act(p, "home")
+    assert h["ok"] and h["enabled"] and h["books"] == [] and h["float"] and h["online"]["total"] >= 0
+    # 책 나누기 (같은 책 두 번 → 한 번만, 최신이 먼저, 내 서재 표시)
+    bid = fakecore.GATEWAY.add(library_id=1, title="데미안", author="헤르만 헤세", isbn="9780000000001")
+    fakecore.act(p, "send", {"room": "전체", "text": "", "book_id": bid})
+    relay.users["o"] = "t"
+    relay.add("o", {"room": "전체", "nick": "철수", "text": mod.bookcard.encode({"t": "코스모스", "a": "칼 세이건"}), "server": "b.net"})
+    relay.add("o", {"room": "전체", "nick": "영희", "text": mod.bookcard.encode({"t": "데미안", "a": "헤르만 헤세", "i": "9780000000001"}), "server": "b.net"})
+    p.hub().fetch("전체")
+    fakecore.act(p, "send", {"room": "@local", "text": "이것도", "book_id": bid})
+    books = fakecore.act(p, "home")["books"]
+    assert [b["book"]["t"] for b in books] == ["데미안", "코스모스"]
+    assert books[0]["have"]["id"] == bid and books[0]["room"] == "@local" and books[1]["have"] is None
+    assert "aladin.co.kr" in books[1]["aladin"] and books[1]["nick"] == "철수"
+    # 끄기
+    p2, _ = make(relay, FLOAT=False)
+    assert fakecore.act(p2, "unread", {})["float"] is False and fakecore.act(p2, "home")["float"] is False
+    p3, _ = make(relay, CHAT_ENABLED=False)
+    assert fakecore.act(p3, "home") == {"ok": True, "enabled": False}

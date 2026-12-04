@@ -1,4 +1,4 @@
-// BO 채팅 새 글 감시: 왼쪽 메뉴 '채팅' 옆에 새 글 수 배지를 단다. 홈 위젯이나 채팅 탭이 한 번 켜면
+// BO 채팅 새 글 감시: 왼쪽 메뉴 '채팅' 옆에 새 글 수 배지를 달고, 떠 있는 📚 창을 띄운다. 홈 위젯이나 채팅 탭이 한 번 켜면
 // 다른 메뉴로 옮겨도 페이지를 새로 고칠 때까지 계속 돈다 (화면이 안 보일 때는 쉰다).
 // 방마다 읽은 마지막 번호를 기억한다 ([전체]는 릴레이 번호, [🏠 개인서버]는 이 서버 번호라 따로 센다).
 // 실행: new Function('pluginId', 이 파일)(pluginId)
@@ -59,6 +59,14 @@
       b.title = '새 채팅 ' + count + '개';
     });
   }
+  var floatAsked = false;
+  function loadFloat() {   // 떠 있는 📚 독서도우미·채팅 창 (관리자가 켜 두었을 때 한 번)
+    if (floatAsked || window.__ybcFloat) return;
+    floatAsked = true;
+    call('float_js').then(function (f) {
+      if (f.ok && f.js && !window.__ybcFloat) new Function('pluginId', 'html', 'css', f.js)(pluginId, f.html || '', f.css || '');
+    }).catch(function () { floatAsked = false; });
+  }
   function emit() { listeners.forEach(function (f) { try { f(last, count); } catch (e) { /* 무시 */ } }); }
   function tick() {
     clearTimeout(timer);
@@ -84,6 +92,7 @@
       paint();
       emit();
       notify(r);
+      if (r.float) loadFloat();
     }).catch(function () {}).finally(function () { busy = false; });
   }
   new MutationObserver(function () { if (count && Array.prototype.some.call(items(), function (li) { return !li.querySelector('.ybc-badge'); })) paint(); })
