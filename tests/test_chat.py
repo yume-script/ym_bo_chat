@@ -1,0 +1,172 @@
+# -*- coding: utf-8 -*-
+import ast
+import json
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fakecore  # noqa: E402
+
+ROOT = fakecore.ROOT
+
+
+@pytest.fixture()
+def relay():
+    r = fakecore.FakeRelay()
+    yield r
+    r.stop()
+
+
+def make(relay, **cfg):
+    p, mod = fakecore.setup(relay.url, **cfg)
+    return p, mod
+
+
+def test_send_and_list_roundtrip(relay):
+    p, mod = make(relay, ROOMS="전체, 만화")
+    st = fakecore.act(p, "state")
+    assert st["ok"] and st["rooms"] == ["전체", "만화"] and st["admin"] and st["can_write"]
+    first = fakecore.act(p, "list", {"room": "전체"})
+    assert first["ok"] and first["messages"] == [] and first["error"] == ""
+    sent = fakecore.act(p, "send", {"room": "전체", "text": "  안녕하세요\x00 "})
+    assert sent["ok"] and sent["message"]["text"] == "안녕하세요" and sent["message"]["mine"]
+    assert sent["message"]["nick"] == "admin" and sent["message"]["server"] == "테스트서버"
+    # 다른 서버가 쓴 글
+    relay.users["other"] = "tok"
+    relay.add("other", {"room": "전체", "nick": "철수", "text": "반가워요", "server": "남의서버"})
+    relay.add("other", {"room": "만화", "nick": "철수", "text": "다른 방", "server": "남의서버"})
+    mod.ym_bo_chat.HUB.fetch("전체")   # 백그라운드 스레드가 할 일
+    got = fakecore.act(p, "list", {"room": "전체", "after": sent["message"]["id"]})
+    assert [m["text"] for m in got["messages"]] == ["반가워요"] and not got["messages"][0]["mine"]
+    assert got["messages"][0]["src"] == "other"
+    # 없는 방 → 첫 방
+    assert fakecore.act(p, "list", {"room": "없는방"})["room"] == "전체"
+    # 릴레이 사용자는 자동으로 만들어져 데이터 폴더에 남는다 (토큰은 화면에 안 나감)
+    ident = json.load(open(os.path.join(os.environ["YM_BO_CHAT_DATA_DIR"], "identity.json")))
+    assert ident["user_id"].startswith("bo-") and len(ident["secret_token"]) == 32
+    assert ident["secret_token"] not in json.dumps(got) + json.dumps(st)
+    verifies = [c for c in relay.calls if c[1].endswith("/verify")]
+    assert len(verifies) == 1   # 확인은 한 번만
+
+
+def test_send_checks(relay):
+    p, _ = make(relay, USER_PER_MIN="2", MAX_LEN="10", BANNED_WORDS="나쁜말, spam")
+    assert "적어" in fakecore.act(p, "send", {"room": "전체", "text": "   "})["error"]
+    assert "10자" in fakecore.act(p, "send", {"room": "전체", "text": "x" * 11})["error"]
+    assert "쓸 수 없는" in fakecore.act(p, "send", {"room": "전체", "text": "이건 SPAM"})["error"]
+    assert fakecore.act(p, "send", {"room": "전체", "text": "하나"})["ok"]
+    assert fakecore.act(p, "send", {"room": "전체", "text": "둘"})["ok"]
+    assert "너무 빨리" in fakecore.act(p, "send", {"room": "전체", "text": "셋"})["error"]
+    assert "없는 방" in fakecore.act(p, "send", {"room": "비밀방", "text": "x"})["error"]
+
+
+def test_write_role_and_viewer(relay):
+    p, _ = make(relay, WRITE_ROLE="admin")
+    fakecore.SESSION.update(username="kim", role="user")
+    st = fakecore.act(p, "state")
+    assert not st["admin"] and not st["can_write"]
+    assert "관리자만" in fakecore.act(p, "send", {"room": "전체", "text": "hi"})["error"]
+    assert "관리자만" in fakecore.act(p, "status")["error"]
+    assert "관리자만" in fakecore.act(p, "hide", {"id": 1})["error"]
+    fakecore.SESSION.clear()
+    res = p.run_context_menu_action("general", "state", {})
+    assert not res["success"] and "로그인" in res["error"]
+
+
+def test_disabled(relay):
+    p, _ = make(relay, CHAT_ENABLED=False)
+    st = fakecore.act(p, "state")
+    assert not st["enabled"] and not st["can_write"]
+    assert "꺼" in fakecore.act(p, "list", {"room": "전체"})["error"]
+    assert not relay.calls
+
+
+def test_relay_errors_are_friendly(relay):
+    relay.status = "pending"
+    p, mod = make(relay)
+    r = fakecore.act(p, "list", {"room": "전체"})
+    assert r["ok"] and "승인" in r["error"]
+    assert "승인" in fakecore.act(p, "send", {"room": "전체", "text": "x"})["error"]
+    st = fakecore.act(p, "status")
+    assert st["ok"] and "승인" in st["error"] and st["user_id"].startswith("bo-")
+    relay.status = "approved"
+    relay.pid = "something_else"
+    assert "등록되어 있지 않" in fakecore.act(p, "status")["error"]
+    relay.pid = "ym_bo_chat"
+    relay.daily_limit = 0
+    assert "하루 쓰기 한도" in fakecore.act(p, "send", {"room": "전체", "text": "x"})["error"]
+    # 꺼진 릴레이
+    p2, _ = fakecore.setup("http://127.0.0.1:9")
+    r2 = fakecore.act(p2, "list", {"room": "전체"})
+    assert r2["ok"] and "연결하지 못했" in r2["error"]
+
+
+def test_moderation(relay):
+    p, mod = make(relay)
+    relay.users["bad"] = "t"
+    relay.add("bad", {"room": "전체", "nick": "광고", "text": "사세요", "server": "스팸서버"})
+    relay.add("bad", {"room": "전체", "nick": "광고", "text": "또", "server": "스팸서버"})
+    mine = fakecore.act(p, "send", {"room": "전체", "text": "내 글"})["message"]
+    assert len(fakecore.act(p, "list", {"room": "전체"})["messages"]) == 3
+    assert fakecore.act(p, "hide", {"id": mine["id"]})["ok"]
+    assert [m["text"] for m in fakecore.act(p, "list", {"room": "전체"})["messages"]] == ["사세요", "또"]
+    assert "자신" in fakecore.act(p, "block", {"src": mine["src"]})["error"]
+    assert fakecore.act(p, "block", {"src": "bad"})["blocked"] == ["bad"]
+    assert fakecore.act(p, "list", {"room": "전체"})["messages"] == []
+    st = fakecore.act(p, "status")
+    assert st["blocked"] == ["bad"] and st["hidden"] == 1 and st["error"] == ""
+    fakecore.act(p, "unblock", {"src": "bad"})
+    fakecore.act(p, "unhide", {"id": mine["id"]})
+    assert len(fakecore.act(p, "list", {"room": "전체"})["messages"]) == 3
+
+
+def test_background_poll_only_watched_rooms(relay):
+    p, mod = make(relay, ROOMS="전체,만화")
+    hub = p.hub()
+    now = [1000.0]
+    hub.clock = lambda: now[0]
+    assert hub.poll_once() == 0          # 아무도 안 봄 → 릴레이에 안 묻는다
+    assert not relay.calls
+    hub.list("전체", background=False)    # 누가 봄 → 처음 한 번 바로 받기
+    n = len(relay.calls)
+    assert hub.poll_once() == 1          # 보는 방만
+    assert len(relay.calls) == n + 1 and relay.calls[-1][2]["filter_value"] == "전체"
+    now[0] += 200                         # 아무도 안 본 지 오래 → 쉰다
+    assert hub.poll_once() == 0
+    relay.status = "pending"              # 실패하면 잠시 쉰다
+    hub.list("만화", background=False)
+    n = len(relay.calls)
+    assert hub.poll_once() == 0 and len(relay.calls) == n
+
+
+def test_explicit_identity(relay):
+    p, _ = make(relay, RELAY_USER_ID="myserver", RELAY_SECRET_TOKEN="s3cret")
+    m = fakecore.act(p, "send", {"room": "전체", "text": "x"})["message"]
+    assert m["src"] == "myserver" and relay.users["myserver"] == "s3cret"
+    assert not os.path.exists(os.path.join(os.environ["YM_BO_CHAT_DATA_DIR"], "identity.json"))
+
+
+def test_no_forbidden_calls_and_class_name():
+    for name in os.listdir(ROOT):
+        if name.endswith(".py"):
+            tree = ast.parse(open(os.path.join(ROOT, name), encoding="utf-8").read())
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    mods = [a.name for a in node.names] + [getattr(node, "module", "") or ""]
+                    assert not any(m and m.split(".")[0] == "subprocess" for m in mods), name
+                if isinstance(node, ast.Attribute) and node.attr in ("system", "popen"):
+                    assert False, name
+    src = open(os.path.join(ROOT, "ym_bo_chat.py"), encoding="utf-8").read()
+    assert "class YmBoChatMetadataProvider(" in src and 'id = "ym_bo_chat"' in src
+    for f in ("index.html", "style.css", "script.js", "VERSION"):
+        assert os.path.exists(os.path.join(ROOT, f))
+
+
+def test_failed_send_does_not_count(relay):
+    relay.status = "pending"
+    p, _ = make(relay, USER_PER_MIN="1")
+    assert "승인" in fakecore.act(p, "send", {"room": "전체", "text": "x"})["error"]
+    relay.status = "approved"
+    assert fakecore.act(p, "send", {"room": "전체", "text": "x"})["ok"]

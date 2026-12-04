@@ -1,0 +1,391 @@
+# -*- coding: utf-8 -*-
+"""ym_bo_chat 본체: BO.RELAY(plugin_data_relay)를 통한 BookOasis 서버끼리 채팅
+
+릴레이는 글을 저장·조회만 한다 (알림이 없다). 그래서
+- 이 BookOasis 서버가 릴레이 사용자 하나(user_id + secret_token)로 쓰고 읽는다 (화면은 토큰을 모른다).
+- 새 글은 서버의 백그라운드 스레드 하나가 POLL_SEC마다 받아 둔다 (보는 사람이 있는 방만, 아무도 안 보면 쉰다).
+  화면은 몇 초마다 이 플러그인에게만 묻는다 → 사람이 몇 명이든 릴레이 호출은 서버당 한 번.
+- 글쓴이 이름은 BookOasis 로그인 계정 이름으로 고정 (사칭 방지), 이 서버 안에서 사람마다 분당 횟수·길이·금칙어를 거른다.
+- 관리자는 이 서버 화면에서 글을 숨기거나 다른 서버(릴레이 사용자)를 차단할 수 있다 (릴레이의 글은 그대로).
+
+릴레이 쪽 준비 (한 번): /regi_user → /register 로 plugin_id(기본 ym_bo_chat)를 필드
+room·nick·text·server (모두 TEXT)로 등록하고, 릴레이 관리자가 /admin 에서 승인.
+"""
+import json
+import logging
+import os
+import re
+import secrets
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+log = logging.getLogger("ym_bo_chat")
+
+PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
+PLUGIN_ID = "ym_bo_chat"
+FIELDS = ("room", "nick", "text", "server")
+DEFAULTS = {
+    "CHAT_ENABLED": "1",
+    "RELAY_URL": "https://bo-plugin-relay.fly.dev",
+    "RELAY_PLUGIN_ID": "ym_bo_chat",
+    "RELAY_USER_ID": "",
+    "RELAY_SECRET_TOKEN": "",
+    "SERVER_NAME": "BookOasis",
+    "ROOMS": "전체",
+    "POLL_SEC": "4",
+    "USER_PER_MIN": "6",
+    "MAX_LEN": "300",
+    "BANNED_WORDS": "",
+    "WRITE_ROLE": "all",
+}
+KEEP = 200              # 방마다 기억하는 글 수
+FETCH = 50              # 한 번에 받는 글 수
+ACTIVE_SEC = 90         # 이 시간 안에 누가 본 방만 받아 온다
+TIMEOUT = 8
+BACKOFF = 30            # 릴레이 실패 뒤 쉬는 시간
+UA = "BookOasis-ym_bo_chat"
+_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f​-‏‪-‮⁦-⁩]")
+
+
+# ── 설정·저장 ──
+def data_dir():
+    path = os.environ.get("YM_BO_CHAT_DATA_DIR") or ""
+    if not path:
+        parent = os.path.dirname(PLUGIN_DIR)
+        if os.path.basename(parent) == "metadata":   # <BookOasis>/plugins/metadata/ym_bo_chat → plugins/data/ym_bo_chat
+            path = os.path.join(os.path.dirname(parent), "data", PLUGIN_ID)
+        else:
+            path = os.path.join(PLUGIN_DIR, "data")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def _load(name, default):
+    try:
+        with open(os.path.join(data_dir(), name), encoding="utf-8") as f:
+            v = json.load(f)
+        return v if isinstance(v, type(default)) else default
+    except (OSError, ValueError):
+        return default
+
+
+def _save(name, value):
+    path = os.path.join(data_dir(), name)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(value, f, ensure_ascii=False, indent=1)
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+
+
+class Settings(dict):
+    def text(self, k):
+        v = self.get(k)
+        return DEFAULTS.get(k, "") if v is None or str(v).strip() == "" else str(v).strip()
+
+    def num(self, k, lo, hi):
+        try:
+            return max(lo, min(hi, int(float(self.text(k)))))
+        except ValueError:
+            return max(lo, min(hi, int(DEFAULTS[k])))
+
+    @property
+    def enabled(self):
+        return self.text("CHAT_ENABLED").lower() not in ("0", "false", "off", "no")
+
+    @property
+    def rooms(self):
+        out = []
+        for r in re.split(r"[,\n]+", self.text("ROOMS")):
+            r = clean_text(r, 20)
+            if r and r not in out:
+                out.append(r)
+        return out[:8] or ["전체"]
+
+    @property
+    def banned(self):
+        return [w.strip().lower() for w in re.split(r"[,\n]+", str(self.get("BANNED_WORDS") or "")) if w.strip()]
+
+
+def identity(cfg):
+    """이 서버의 릴레이 사용자 (설정에 넣었으면 그것, 아니면 처음 한 번 만들어 데이터 폴더에 둔다)"""
+    uid, tok = cfg.text("RELAY_USER_ID"), cfg.text("RELAY_SECRET_TOKEN")
+    if uid and tok:
+        return uid, tok
+    saved = _load("identity.json", {})
+    if not (saved.get("user_id") and saved.get("secret_token")):
+        saved = {"user_id": "bo-" + secrets.token_hex(5), "secret_token": secrets.token_hex(16)}
+        _save("identity.json", saved)
+    return uid or saved["user_id"], tok or saved["secret_token"]
+
+
+def clean_text(s, limit):
+    s = _CTRL.sub("", str(s or "")).replace("\r", "")
+    s = re.sub(r"\n{3,}", "\n\n", s).strip()
+    return s[:limit]
+
+
+# ── 릴레이 ──
+class RelayError(Exception):
+    def __init__(self, msg, status=0):
+        super().__init__(msg)
+        self.status = status
+
+
+def _friendly(status, msg):
+    if status == 429:
+        return "이 서버의 하루 쓰기 한도를 다 썼습니다 (릴레이 제한). 내일 다시 쓸 수 있어요."
+    if status == 403:
+        return "릴레이에서 아직 승인되지 않은 채팅입니다 (릴레이 관리자 승인 대기)."
+    if status == 404:
+        return "릴레이에 채팅(plugin_id)이 등록되어 있지 않습니다. 설정의 안내대로 등록하세요."
+    if status == 401:
+        return "릴레이 인증에 실패했습니다 (이 서버의 릴레이 사용자 토큰이 다릅니다)."
+    return msg or "릴레이에 연결하지 못했습니다."
+
+
+class Relay:
+    def __init__(self, base, plugin_id, user_id, token):
+        self.base = base.rstrip("/")
+        self.pid = plugin_id
+        self.user_id = user_id
+        self.token = token
+
+    def _call(self, method, path, query=None, body=None):
+        url = "%s/api/%s/%s" % (self.base, urllib.parse.quote(self.pid, safe=""), path)
+        if query:
+            url += "?" + urllib.parse.urlencode(query)
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+        req = urllib.request.Request(url, data=data, method=method,
+                                     headers={"Content-Type": "application/json", "User-Agent": UA, "Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+                d = json.loads(r.read(2 * 1024 * 1024).decode("utf-8", "replace") or "{}")
+        except urllib.error.HTTPError as e:
+            try:
+                d = json.loads(e.read(65536).decode("utf-8", "replace") or "{}")
+            except ValueError:
+                d = {}
+            raise RelayError(_friendly(e.code, d.get("message")), e.code)
+        except (OSError, ValueError) as e:
+            raise RelayError("릴레이에 연결하지 못했습니다: %s" % str(e)[:120])
+        if not isinstance(d, dict) or not d.get("success"):
+            raise RelayError(_friendly(0, (d or {}).get("message") if isinstance(d, dict) else ""))
+        return d
+
+    def verify(self):
+        return self._call("POST", "verify", body={"user_id": self.user_id, "secret_token": self.token})
+
+    def records(self, room, limit=FETCH):
+        d = self._call("GET", "records", query={"user_id": self.user_id, "secret_token": self.token, "filter_field": "room",
+                                                "filter_value": room, "order_by": "id", "order_dir": "desc", "limit": limit})
+        return d.get("records") or []
+
+    def add(self, values):
+        return self._call("POST", "records", body={"user_id": self.user_id, "secret_token": self.token, "values": values}).get("record") or {}
+
+
+# ── 채팅 ──
+def _msg(rec, me):
+    try:
+        rid = int(rec.get("id"))
+    except (TypeError, ValueError):
+        return None
+    return {"id": rid, "room": str(rec.get("room") or ""), "nick": clean_text(rec.get("nick"), 40) or "?",
+            "server": clean_text(rec.get("server"), 40), "text": clean_text(rec.get("text"), 1000),
+            "at": str(rec.get("created_at") or ""), "src": str(rec.get("user_id") or ""), "mine": rec.get("user_id") == me}
+
+
+class Hub:
+    """방별 글 보관 + 백그라운드 받기 + 보내기 거르기"""
+
+    def __init__(self, get_cfg, relay_factory=Relay, clock=time.time):
+        self.get_cfg = get_cfg            # () -> Settings
+        self.relay_factory = relay_factory
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.rooms = {}                   # 방 → {"msgs": [...], "seen": 시각, "at": 받은 시각, "error": ""}
+        self.sent = {}                    # 사람 → [보낸 시각…]
+        self.verified = None              # (주소, plugin_id, user_id) 확인됨
+        self.wake = threading.Event()
+        self.thread = None
+        self.error = ""
+        self.fail_at = 0.0
+
+    # 릴레이
+    def relay(self, cfg):
+        uid, tok = identity(cfg)
+        r = self.relay_factory(cfg.text("RELAY_URL"), cfg.text("RELAY_PLUGIN_ID"), uid, tok)
+        key = (r.base, r.pid, r.user_id)
+        if self.verified != key:
+            r.verify()   # 처음 한 번: 릴레이에 이 서버 사용자를 만든다 (있으면 확인만)
+            self.verified = key
+        return r
+
+    def _room(self, room):
+        return self.rooms.setdefault(room, {"msgs": [], "seen": 0.0, "at": 0.0, "error": ""})
+
+    def merge(self, room, recs, me):
+        mod = moderation()
+        with self.lock:
+            st = self._room(room)
+            have = {m["id"] for m in st["msgs"]}
+            for rec in recs:
+                m = _msg(rec, me)
+                if m and m["id"] not in have and m["room"] == room:
+                    st["msgs"].append(m)
+                    have.add(m["id"])
+            st["msgs"].sort(key=lambda m: m["id"])
+            del st["msgs"][:-KEEP]
+            return [m for m in st["msgs"] if str(m["id"]) not in mod["hidden"] and m["src"] not in mod["blocked"]]
+
+    def fetch(self, room):
+        """한 방을 지금 받아 온다 (백그라운드 스레드나 처음 볼 때)"""
+        cfg = self.get_cfg()
+        try:
+            r = self.relay(cfg)
+            recs = r.records(room)
+            self.merge(room, recs, r.user_id)
+            with self.lock:
+                self._room(room).update(at=self.clock(), error="")
+            self.error, self.fail_at = "", 0.0
+        except RelayError as e:
+            if e.status in (401, 403, 404):
+                self.verified = None
+            with self.lock:
+                self._room(room).update(at=self.clock(), error=str(e))
+            self.error, self.fail_at = str(e), self.clock()
+
+    def poll_once(self):
+        now = self.clock()
+        cfg = self.get_cfg()
+        if not cfg.enabled or (self.fail_at and now - self.fail_at < BACKOFF):
+            return 0
+        with self.lock:
+            active = [k for k, st in self.rooms.items() if now - st["seen"] < ACTIVE_SEC and k in cfg.rooms]
+        for room in active:
+            self.fetch(room)
+        return len(active)
+
+    def _loop(self):
+        while True:
+            try:
+                n = self.poll_once()
+                sec = self.get_cfg().num("POLL_SEC", 2, 60)
+            except Exception:  # noqa: BLE001 - 스레드는 죽지 않게
+                log.exception("ym_bo_chat 받기")
+                n, sec = 0, 10
+            self.wake.wait(sec if n else 15)   # 보는 사람이 없으면 천천히 (보기 시작하면 깨운다)
+            self.wake.clear()
+
+    def start(self):
+        with self.lock:
+            if self.thread and self.thread.is_alive():
+                return
+            self.thread = threading.Thread(target=self._loop, name="ym_bo_chat-poll", daemon=True)
+            self.thread.start()
+
+    # 화면이 부르는 것
+    def list(self, room, after=0, background=True):
+        cfg = self.get_cfg()
+        if room not in cfg.rooms:
+            room = cfg.rooms[0]
+        with self.lock:
+            st = self._room(room)
+            first = not st["at"]
+            idle = self.clock() - st["seen"] >= ACTIVE_SEC
+            st["seen"] = self.clock()
+        if first:
+            self.fetch(room)
+        if background:
+            self.start()
+            if idle:
+                self.wake.set()
+        msgs = self.merge(room, [], "")
+        try:
+            after = int(after or 0)
+        except (TypeError, ValueError):
+            after = 0
+        with self.lock:
+            err = self._room(room)["error"]
+        return {"room": room, "messages": [m for m in msgs if m["id"] > after][-FETCH:], "error": err}
+
+    def send(self, room, text, user, admin):
+        cfg = self.get_cfg()
+        if not cfg.enabled:
+            raise RelayError("채팅이 꺼져 있습니다.")
+        if cfg.text("WRITE_ROLE") == "admin" and not admin:
+            raise RelayError("이 서버에서는 관리자만 글을 쓸 수 있습니다.")
+        if room not in cfg.rooms:
+            raise RelayError("없는 방입니다.")
+        text = clean_text(text, 100000)
+        limit = cfg.num("MAX_LEN", 10, 1000)
+        if not text:
+            raise RelayError("내용을 적어 주세요.")
+        if len(text) > limit:
+            raise RelayError("%d자까지 쓸 수 있습니다." % limit)
+        low = text.lower()
+        if any(w in low for w in cfg.banned):
+            raise RelayError("쓸 수 없는 말이 들어 있습니다.")
+        now = self.clock()
+        per = cfg.num("USER_PER_MIN", 1, 60)
+        with self.lock:
+            times = [t for t in self.sent.get(user, []) if now - t < 60]
+            if len(times) >= per:
+                raise RelayError("너무 빨리 쓰고 있어요. 잠시 뒤에 다시 써 주세요 (1분에 %d번)." % per)
+            times.append(now)
+            self.sent[user] = times
+        try:
+            r = self.relay(cfg)
+            rec = r.add({"room": room, "nick": clean_text(user, 40) or "?", "text": text, "server": clean_text(cfg.text("SERVER_NAME"), 40)})
+        except RelayError:
+            with self.lock:   # 릴레이가 못 받은 글은 1분 횟수에 세지 않는다
+                if now in self.sent.get(user, []):
+                    self.sent[user].remove(now)
+            raise
+        msgs = self.merge(room, [rec] if rec else [], r.user_id)
+        return next((m for m in reversed(msgs) if rec and m["id"] == rec.get("id")), None)
+
+    def status(self):
+        cfg = self.get_cfg()
+        uid, _tok = identity(cfg)
+        out = {"enabled": cfg.enabled, "relay_url": cfg.text("RELAY_URL"), "plugin_id": cfg.text("RELAY_PLUGIN_ID"),
+               "user_id": uid, "server": cfg.text("SERVER_NAME"), "rooms": cfg.rooms, "error": "", "ok": False}
+        try:
+            self.verified = None
+            self.relay(cfg)
+            out["ok"] = True
+        except RelayError as e:
+            out["error"] = str(e)
+        return out
+
+
+# ── 관리자: 이 서버 화면에서만 숨기기·차단 ──
+_MOD_LOCK = threading.Lock()
+
+
+def moderation():
+    m = _load("moderation.json", {})
+    return {"hidden": set(str(x) for x in m.get("hidden") or []), "blocked": set(str(x) for x in m.get("blocked") or [])}
+
+
+def moderate(kind, value, on=True):
+    if kind not in ("hidden", "blocked"):
+        raise ValueError(kind)
+    with _MOD_LOCK:
+        m = _load("moderation.json", {})
+        cur = [str(x) for x in m.get(kind) or []]
+        value = str(value)
+        if on and value not in cur:
+            cur.append(value)
+        elif not on and value in cur:
+            cur.remove(value)
+        m[kind] = cur[-2000:]
+        _save("moderation.json", m)
+    return moderation()

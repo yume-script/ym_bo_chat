@@ -1,0 +1,58 @@
+# BO 채팅 (ym_bo_chat)
+
+여러 BookOasis 서버의 사람들이 함께 쓰는 채팅방 플러그인입니다.
+글은 BO.RELAY(plugin_data_relay, 기본 `https://bo-plugin-relay.fly.dev`)를 거쳐 오갑니다.
+
+## 설치
+
+`<BookOasis>/plugins/metadata/ym_bo_chat/`에 이 폴더를 넣고 BookOasis를 다시 시작하면 '채팅' 메뉴가 생깁니다.
+데이터(이 서버의 릴레이 사용자, 숨김·차단 목록)는 `<BookOasis>/plugins/data/ym_bo_chat/`에 저장됩니다.
+
+## 릴레이 준비 (한 번, 한 사람이)
+
+함께 채팅할 서버들이 쓸 plugin_id 하나를 릴레이에 등록하고 승인받아야 합니다.
+
+1. `POST /regi_user` `{"developer_id": "..."}` → `developer_secret`
+2. `POST /register`
+   ```json
+   {"developer_id": "...", "developer_secret": "...", "plugin_id": "ym_bo_chat",
+    "fields": [{"name": "room", "type": "TEXT"}, {"name": "nick", "type": "TEXT"},
+               {"name": "text", "type": "TEXT"}, {"name": "server", "type": "TEXT"}],
+    "daily_write_limit": 300}
+   ```
+   `daily_write_limit`은 **서버 하나(릴레이 사용자 하나)가 24시간 동안 쓸 수 있는 글 수**입니다 (최대 500).
+3. 릴레이 관리자가 `/admin`에서 승인
+
+각 서버는 따로 할 일이 없습니다. 처음 채팅을 열 때 이 서버의 릴레이 사용자(ID·토큰)가 자동으로 만들어집니다
+(설정에 직접 넣어도 됩니다). 관리자는 채팅 화면 아래에서 연결 상태를 볼 수 있습니다.
+
+## 동작
+
+- 릴레이에는 알림이 없어서, 보는 사람이 있는 방만 서버가 `POLL_SEC`(기본 4초)마다 새 글을 받아 둡니다.
+  화면은 이 플러그인에게만 묻기 때문에, 보는 사람이 몇 명이든 릴레이 호출은 서버당 한 번입니다. 아무도 안 보면 쉽니다.
+- 글쓴이 이름은 BookOasis 로그인 이름으로 고정됩니다. 화면에는 `이름 @ 서버 이름`으로 보입니다.
+- 이 서버에서: 사람마다 1분 횟수, 글자 수, 금칙어를 거르고, 글 쓰기를 관리자만으로 제한할 수 있습니다.
+- 관리자는 글 숨기기, 다른 서버 차단을 할 수 있습니다 (이 서버 화면에서만 안 보이고, 릴레이의 글은 그대로입니다).
+- 방마다 최근 200개까지 기억하고, 화면은 처음에 최근 50개를 보여 줍니다. 릴레이는 글을 지우지 않습니다.
+
+## 설정
+
+| 키 | 기본값 | 설명 |
+|---|---|---|
+| CHAT_ENABLED | 켬 | 채팅 켜기 |
+| SERVER_NAME | BookOasis | 글 옆에 보이는 이 서버 이름 |
+| ROOMS | 전체 | 방 이름 (쉼표, 최대 8개). 이름이 같으면 다른 서버와 같은 방 |
+| WRITE_ROLE | all | all = 로그인한 모두, admin = 관리자만 |
+| USER_PER_MIN | 6 | 사람마다 1분에 쓸 수 있는 글 수 |
+| MAX_LEN | 300 | 글 최대 글자 수 (10~1000) |
+| BANNED_WORDS | | 금칙어 (쉼표) |
+| POLL_SEC | 4 | 새 글 확인 간격 (2~60초) |
+| RELAY_URL | https://bo-plugin-relay.fly.dev | 릴레이 주소 |
+| RELAY_PLUGIN_ID | ym_bo_chat | 릴레이에 등록된 plugin_id |
+| RELAY_USER_ID / RELAY_SECRET_TOKEN | (자동) | 이 서버의 릴레이 사용자 |
+
+## 시험
+
+```bash
+python3 -m pytest -q
+```
