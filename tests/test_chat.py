@@ -806,16 +806,16 @@ def test_live2d_character(relay):
     p, mod = make(relay)
     y = mod.ym_bo_chat
     l2 = fakecore.act(p, "float_js")["live2d"]
-    assert l2["model"] == "akari" and len(l2["ver"]) == 12 and l2["credit"] == ""
+    assert l2["model"] == "hiyori" and len(l2["ver"]) == 12 and l2["credit"] == y.LIVE2D_CREDIT   # 기본은 히요리
     assert l2["meta"]["joy"]["motion"] in l2["model3"]["FileReferences"]["Motions"]
     tex = l2["model3"]["FileReferences"]["Textures"][0]
-    got = fakecore.act(p, "live2d_file", {"model": "akari", "path": tex})
+    got = fakecore.act(p, "live2d_file", {"model": "hiyori", "path": tex})
     assert got["ok"] and base64.b64decode(got["b64"])[:8] == b"\x89PNG\r\n\x1a\n"
     for bad in ({"model": "akari", "path": "../../ym_bo_chat.py"}, {"model": "akari", "path": "meta.json"},
                 {"model": "../akari", "path": tex}, {"model": "x", "path": tex}):
         assert not fakecore.act(p, "live2d_file", bad)["ok"]
     models = [m for m, _ in y.live2d_models()]
-    assert models[0] == "akari" and {"hiyori", "haru", "mao", "mark", "rice", "wanko", "hijiki"} <= set(models)
+    assert models[0] == "hiyori" and "akari" in models and {"hiyori", "haru", "mao", "mark", "rice", "wanko", "hijiki"} <= set(models)
     assert "natori" not in models and "ren" not in models   # 콜라보 캐릭터는 배포 금지, 렌(Cubism 5.3)은 아직 못 그림
     opts = next(c for c in y.YmBoChatMetadataProvider.config_schema if c["key"] == "LIVE2D")["options"]
     assert [o["value"] for o in opts] == models + ["off"]
