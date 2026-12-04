@@ -6,6 +6,10 @@
   var roomsEl = $('.ybc-rooms'), infoEl = $('.ybc-info'), noteEl = $('.ybc-note'), listEl = $('.ybc-list');
   var form = $('.ybc-form'), input = $('.ybc-input'), sendBtn = $('.ybc-send'), adminEl = $('.ybc-admin');
   var S = null, room = '', last = 0, timer = null, busy = false, gen = 0;
+  var LOCAL = '@local', typingEl = $('.ybc-typing'), botBtn = $('.ybc-callbot');
+  var PLACE = input.placeholder;
+  function own(m) { return m.own != null ? !!m.own : !!(m.mine && S && m.nick === S.nick); }
+  function roomTitle(id) { var x = S && (S.rooms || []).filter(function (r) { return r.id === id; })[0]; return x ? x.title : id; }
   var profs = {}, profWait = {};   // '대화명@서버' → 작은 프로필 | null (없음)
 
   function call(action, ctx) {
@@ -185,29 +189,34 @@
   // ── 글 ──
   function draw(m) {
     if (listEl.querySelector('[data-id="' + m.id + '"]')) return;
-    var box = el('div', 'ybc-msg' + (m.mine ? ' mine' : ''));
+    var me = own(m), local = m.room === LOCAL;
+    var box = el('div', 'ybc-msg' + (me ? ' mine' : '') + (m.bot ? ' bot' : ''));
     box.dataset.id = m.id; box.dataset.src = m.src || '';
-    box.dataset.nick = m.nick; box.dataset.server = m.server || ''; box.dataset.who = m.nick + '@' + (m.server || '');
-    var open = function () { openCard(m.nick, m.server || ''); };
-    if (!m.mine) {
-      var av = el('div', 'ybc-av'); av.title = '프로필 보기'; av.onclick = open;
-      paintAv(av, m.nick, profs[box.dataset.who] && profs[box.dataset.who].avatar);
+    box.dataset.nick = m.nick; box.dataset.server = m.server || ''; box.dataset.who = m.bot ? '' : m.nick + '@' + (m.server || '');
+    var open = m.bot ? function () {} : function () { openCard(m.nick, m.server || ''); };
+    if (!me) {
+      var av = el('div', 'ybc-av');
+      if (m.bot) { av.textContent = '📚'; av.title = m.nick; }
+      else { av.title = '프로필 보기'; av.onclick = open; paintAv(av, m.nick, profs[box.dataset.who] && profs[box.dataset.who].avatar); }
       box.appendChild(av);
     }
     var body = el('div', 'ybc-body');
     var meta = el('div', 'ybc-meta');
-    var who = el('span', 'ybc-who', m.nick + (m.server ? '@' + m.server : '')); who.onclick = open; who.title = '프로필 보기';
+    var who = el('span', 'ybc-who', m.nick + (m.server && !m.bot ? '@' + m.server : '')); who.onclick = open;
+    if (!m.bot) who.title = '프로필 보기';
     meta.appendChild(who);
+    if (m.bot) meta.appendChild(el('span', 'ybc-tag', 'AI'));
     meta.appendChild(document.createTextNode(' · ' + when(m.at) + ' '));
-    if (m.mine && S && (S.admin || m.nick === S.nick)) {   // 이 서버에서 쓴 글: 릴레이에서 지움
-      var del = el('button', '', '삭제'); del.type = 'button'; del.title = '이 글을 지웁니다 (다른 서버에서도 사라짐)';
+    if (local ? (me || (S && S.admin)) : (m.mine && S && (S.admin || me))) {   // 내 글 (관리자는 이 서버 사람 글)
+      var del = el('button', '', '삭제'); del.type = 'button';
+      del.title = local ? '이 글을 지웁니다' : '이 글을 지웁니다 (다른 서버에서도 사라짐)';
       del.onclick = function () {
-        if (!confirm('이 글을 지울까요? 다른 서버에서도 사라집니다.')) return;
-        call('delete', { id: m.id }).then(function (r) { if (r.ok) box.remove(); else note(r.error); });
+        if (!confirm(local ? '이 글을 지울까요?' : '이 글을 지울까요? 다른 서버에서도 사라집니다.')) return;
+        call('delete', { id: m.id, room: m.room }).then(function (r) { if (r.ok) box.remove(); else note(r.error); });
       };
       meta.appendChild(del);
     }
-    if (S && S.admin && !m.mine) {
+    if (S && S.admin && !m.mine && !local) {
       var hide = el('button', '', '숨기기'); hide.type = 'button'; hide.title = '이 서버 화면에서 이 글을 숨깁니다';
       hide.onclick = function () { call('hide', { id: m.id }).then(function (r) { if (r.ok) box.remove(); else note(r.error); }); };
       meta.appendChild(hide);
@@ -240,7 +249,7 @@
     var stick = listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 60;
     var empty = listEl.querySelector('.ybc-empty'); if (empty) empty.remove();
     msgs.forEach(function (m) { draw(m); if (!sent && m.id > last) last = m.id; });
-    if (stick || msgs.some(function (m) { return m.mine; })) listEl.scrollTop = listEl.scrollHeight;
+    if (stick || msgs.some(own)) listEl.scrollTop = listEl.scrollHeight;
     loadProfiles();
     markSeen();
   }
@@ -248,7 +257,7 @@
     if (!document.hidden && root.isConnected && window.__ybcWatch) {
       var top = 0;
       listEl.querySelectorAll('.ybc-msg').forEach(function (x) { top = Math.max(top, +x.dataset.id || 0); });
-      window.__ybcWatch.seen(top);
+      if (room) window.__ybcWatch.seen(room, top);
     }
   }
   // 새 글 배지 감시 켜기 (이미 켜져 있으면 그대로)
@@ -266,6 +275,15 @@
     if (any && !listEl.querySelector('.ybc-msg')) { listEl.textContent = ''; listEl.appendChild(el('div', 'ybc-empty', '아직 글이 없습니다. 첫 인사를 남겨 보세요!')); }
   }
   function cleanRoom() {   // 방청소 (관리자)
+    if (room === LOCAL) {   // 이 서버에만 있는 방: 정말로 모두 지운다
+      if (!confirm('[' + roomTitle(room) + '] 방의 글과 그림을 모두 지울까요?\n(이 서버에만 있는 방이라 되돌릴 수 없습니다)')) return;
+      call('clear', { room: room }).then(function (r) {
+        if (!r.ok) { note(r.error); return; }
+        note('방청소를 마쳤습니다. ' + r.deleted + '개를 지웠습니다.');
+        prune([], r.cleared);
+      }).catch(function (e) { note('방청소를 하지 못했습니다: ' + e.message); });
+      return;
+    }
     if (!confirm('[' + room + '] 방의 지금까지 글을 이 서버 화면에서 모두 지울까요?\n(다른 서버 화면에는 남아 있습니다)')) return;
     var own = confirm('이 서버 사람들이 쓴 글은 릴레이에서도 지울까요?\n[확인] 다른 서버에서도 사라짐 / [취소] 이 서버 화면만 지움');
     note('방청소 중...');
@@ -287,6 +305,8 @@
       else if (noteEl.dataset.relay) { note(''); delete noteEl.dataset.relay; }   // 릴레이가 다시 되면 지운다
       prune(r.gone, r.cleared);
       show(r.messages);
+      typingEl.hidden = !r.typing;
+      typingEl.textContent = r.typing ? '📚 ' + r.typing + '가 답을 쓰는 중' : '';
       markSeen();
     }).catch(function (e) { note('채팅을 받지 못했습니다: ' + e.message); })
       .finally(function () { busy = false; if (root.isConnected) timer = setTimeout(poll, (S && S.poll || 3) * 1000); });
@@ -294,6 +314,9 @@
   function pick(r) {
     room = r; last = 0; gen++;
     roomsEl.querySelectorAll('.ybc-room').forEach(function (b) { b.classList.toggle('on', b.dataset.room === r); });
+    var bot = r === LOCAL && S && S.bot_ready && S.can_write;
+    botBtn.hidden = !bot; typingEl.hidden = true;
+    if (S && S.can_write) input.placeholder = bot ? '이 서버 사람끼리 이야기해요. 📚 또는 "@' + S.bot + '"로 ' + S.bot + '를 불러 보세요' : PLACE;
     listEl.textContent = ''; listEl.appendChild(el('div', 'ybc-empty', '불러오는 중...'));
     busy = false; poll();
   }
@@ -570,17 +593,24 @@
       input.disabled = sendBtn.disabled = $('.ybc-clip').disabled = true; loadAdmin(); return;
     }
     if (!r.can_write) { input.disabled = sendBtn.disabled = $('.ybc-clip').disabled = true; input.placeholder = '이 서버에서는 관리자만 글을 쓸 수 있습니다 (읽기만 가능)'; }
-    r.rooms.forEach(function (name) {
-      var b = el('button', 'ybc-room', name); b.type = 'button'; b.dataset.room = name;
-      b.onclick = function () { if (room !== name) pick(name); };
+    r.rooms.forEach(function (x) {
+      var b = el('button', 'ybc-room' + (x.local ? ' local' : ''), x.title); b.type = 'button'; b.dataset.room = x.id;
+      b.title = x.local ? '이 서버(같은 도메인)로 들어온 사람끼리만 쓰는 방' + (r.bot_ready ? ' · ' + r.bot + '를 부를 수 있어요' : '') : '다른 BookOasis 서버 사람들과 함께 쓰는 방';
+      b.onclick = function () { if (room !== x.id) pick(x.id); };
       roomsEl.appendChild(b);
     });
+    botBtn.title = r.bot + ' 부르기';
+    botBtn.onclick = function () {
+      var tag = '@' + r.bot + ' ';
+      if (input.value.indexOf('@' + r.bot) < 0) input.value = tag + input.value.replace(/^\s+/, '');
+      input.focus(); input.setSelectionRange(input.value.length, input.value.length);
+    };
     if (r.admin) {
       var cb = el('button', 'ybc-room ybc-clean', '🧹 방청소'); cb.type = 'button'; cb.title = '지금 방의 글을 지웁니다 (관리자)';
       cb.onclick = cleanRoom;
       roomsEl.appendChild(cb);
     }
-    pick(r.rooms[0]);
+    pick(r.rooms[0].id);
     if (r.can_write && !r.nick) openEditor(false);
     loadAdmin();
   }).catch(function (e) { listEl.textContent = ''; note('채팅을 열지 못했습니다: ' + e.message); });

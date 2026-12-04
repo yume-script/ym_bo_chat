@@ -19,7 +19,7 @@
     if (!r.preview || !r.preview.length) { var e = document.createElement('li'); e.className = 'ybw-empty'; e.textContent = '아직 글이 없습니다.'; listEl.appendChild(e); return; }
     r.preview.forEach(function (m) {
       var li = document.createElement('li'), who = document.createElement('span');
-      who.className = 'ybw-who'; who.textContent = m.nick + '@' + m.server;
+      who.className = 'ybw-who'; who.textContent = (m.room === '@local' ? '🏠 ' : '') + m.nick + (m.bot ? ' 📚' : '@' + m.server);
       li.appendChild(who); li.appendChild(document.createTextNode(m.text));
       li.title = m.nick + '@' + m.server + ': ' + m.text;
       listEl.appendChild(li);
