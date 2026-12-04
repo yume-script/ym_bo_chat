@@ -1,0 +1,41 @@
+{
+ "Version": 3,
+ "FileReferences": {
+  "Moc": "kei_basic_free.moc3",
+  "Textures": [
+   "kei_basic_free.2048/texture_00.png"
+  ],
+  "Physics": "kei_basic_free.physics3.json",
+  "Motions": {
+   "Talk": [
+    {
+     "File": "motions/01_kei_ko.motion3.json",
+     "MotionSync": "Basic_CRI"
+    }
+   ]
+  }
+ },
+ "Groups": [
+  {
+   "Target": "Parameter",
+   "Name": "LipSync",
+   "Ids": [
+    "ParamMouthOpenY"
+   ]
+  },
+  {
+   "Target": "Parameter",
+   "Name": "EyeBlink",
+   "Ids": [
+    "ParamEyeLOpen",
+    "ParamEyeROpen"
+   ]
+  }
+ ],
+ "HitAreas": [
+  {
+   "Id": "HitAreaHead",
+   "Name": "Head"
+  }
+ ]
+}

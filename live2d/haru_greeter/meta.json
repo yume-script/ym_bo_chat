@@ -1,0 +1,14 @@
+{
+  "name": "하루 (접수처)",
+  "credit": "live2d",
+  "joy": {
+    "motion": "TapBody"
+  },
+  "shock": {
+    "motion": "TapBody"
+  },
+  "fit": {
+    "zoom": 2.6,
+    "top": 0.02
+  }
+}

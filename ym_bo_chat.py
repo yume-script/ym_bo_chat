@@ -72,7 +72,9 @@ def live2d_models():
         meta = _live2d_json(m, "meta.json") if _ID_RE.match(m) else None
         if meta and not meta.get("hidden") and os.path.exists(os.path.join(LIVE2D_DIR, m, "model3.json")):
             out.append((m, str(meta.get("name") or m)))
-    order = ["hiyori", "akari", "haru", "mao", "rice", "mark", "hijiki", "wanko"]
+    order = ["hiyori", "akari", "haru", "mao", "rice", "mark", "hijiki", "wanko",
+             "haru_greeter", "miara", "shizuku", "izumi", "epsilon", "chitose", "hibiki", "kei",
+             "koharu", "haruto", "tororo", "nito", "ni_j", "nico", "nietzsche", "nipsilon", "gantzert", "simple"]
     return sorted(out, key=lambda x: (order.index(x[0]) if x[0] in order else 99, x[0]))
 
 

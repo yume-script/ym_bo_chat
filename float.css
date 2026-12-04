@@ -58,7 +58,7 @@
 .ybf-pick { border: 1px solid rgba(128,128,128,0.35); border-radius: 10px; padding: 0.45rem 0.5rem; background: rgba(0,0,0,0.15); }
 .ybf-pick-head { font-size: 0.78rem; font-weight: 700; margin-bottom: 0.35rem; }
 .ybf-pick-note { font-weight: 400; color: var(--app-text-muted, #aaa); font-size: 0.7rem; margin-left: 0.3rem; }
-.ybf-pick-list { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.ybf-pick-list { display: flex; flex-wrap: wrap; gap: 0.3rem; max-height: 150px; overflow-y: auto; scrollbar-width: thin; }
 .ybf-pick-list button { border: 1px solid rgba(128,128,128,0.35); background: transparent; color: inherit; border-radius: 999px; padding: 0.15rem 0.6rem;
   font: inherit; font-size: 0.75rem; cursor: pointer; }
 .ybf-pick-list button.on { background: var(--app-accent, #5b8def); border-color: transparent; color: #fff; }

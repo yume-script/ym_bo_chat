@@ -1,0 +1,14 @@
+{
+  "name": "미아라",
+  "credit": "live2d",
+  "joy": {
+    "motion": "Tap"
+  },
+  "shock": {
+    "motion": "Flic"
+  },
+  "fit": {
+    "zoom": 2.0,
+    "top": 0.0
+  }
+}

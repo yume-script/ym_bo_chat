@@ -1,0 +1,13 @@
+{
+  "name": "토로로 (고양이)",
+  "credit": "live2d",
+  "joy": {
+    "motion": "Tap"
+  },
+  "shock": {
+    "motion": "FlickUp"
+  },
+  "fit": {
+    "zoom": 1.0
+  }
+}

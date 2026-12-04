@@ -1,0 +1,13 @@
+{
+  "name": "간체르트 & 펠릭산더",
+  "credit": "live2d",
+  "joy": {
+    "motion": "Tap"
+  },
+  "shock": {
+    "motion": "FlickUp"
+  },
+  "fit": {
+    "zoom": 1.4
+  }
+}

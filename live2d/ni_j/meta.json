@@ -1,0 +1,13 @@
+{
+  "name": "니제이 (니토)",
+  "credit": "live2d",
+  "joy": {
+    "motion": "Tap"
+  },
+  "shock": {
+    "motion": "Shake"
+  },
+  "fit": {
+    "zoom": 1.2
+  }
+}

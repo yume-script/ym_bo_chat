@@ -1,0 +1,13 @@
+{
+  "name": "케이",
+  "credit": "live2d",
+  "joy": {
+    "motion": "Talk"
+  },
+  "shock": {
+    "motion": "Talk"
+  },
+  "fit": {
+    "zoom": 1.0
+  }
+}
