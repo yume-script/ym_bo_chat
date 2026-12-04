@@ -58,7 +58,7 @@
   floatBtn.addEventListener('click', function () {   // 떠 있는 📚 창 열기 (아직 안 떴으면 지금 띄운다)
     if (window.__ybcFloat) { window.__ybcFloat.open(); return; }
     call('float_js').then(function (f) {
-      if (f.ok && f.js && !window.__ybcFloat) new Function('pluginId', 'html', 'css', f.js)(pluginId, f.html || '', f.css || '');
+      if (f.ok && f.js && !window.__ybcFloat) new Function('pluginId', 'html', 'css', 'live2d', f.js)(pluginId, f.html || '', f.css || '', f.live2d || null);
       if (window.__ybcFloat) window.__ybcFloat.open();
     }).catch(function () {});
   });
