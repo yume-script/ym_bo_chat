@@ -23,7 +23,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+try:
+    from . import localroom
+except ImportError:   # 패키지 밖에서 (시험 도구)
+    import localroom
+
 log = logging.getLogger("ym_bo_chat")
+LOCAL = localroom.LOCAL
 
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ID = "ym_bo_chat"
@@ -41,6 +47,8 @@ DEFAULTS = {
     "MAX_LEN": "300",
     "BANNED_WORDS": "",
     "WRITE_ROLE": "all",
+    "LOCAL_ROOM": "1",
+    "LOCAL_ROOM_NAME": "",
 }
 KEEP = 200              # 방마다 기억하는 글 수
 FETCH = 50              # 한 번에 받는 글 수
@@ -118,6 +126,13 @@ class Settings(dict):
             if r and r not in out:
                 out.append(r)
         return out[:8] or ["전체"]
+
+    @property
+    def local_on(self):
+        return self.text("LOCAL_ROOM").lower() not in ("0", "false", "off", "no")
+
+    def room_ok(self, room):
+        return room in self.rooms or (room == LOCAL and self.local_on)
 
     @property
     def banned(self):
@@ -249,7 +264,8 @@ class Hub:
         self.sent = {}                    # 사람 → [보낸 시각…]
         self.verified = None              # (주소, plugin_id, user_id) 확인됨
         self.images = collections.OrderedDict()   # 그림 열쇠 → (data: 주소, 올린 릴레이 사용자)
-        self.profiles = {}                # (대화명, 서버) → (받은 시각, 프로필|None)
+        self.profiles = {}
+        self.local = localroom.LocalRoom(data_dir, clean_text)                # (대화명, 서버) → (받은 시각, 프로필|None)
         self.wake = threading.Event()
         self.thread = None
         self.error = ""
@@ -348,8 +364,14 @@ class Hub:
             self.thread.start()
 
     # 화면이 부르는 것
-    def list(self, room, after=0, background=True):
+    def list(self, room, after=0, background=True, user=""):
         cfg = self.get_cfg()
+        try:
+            after = int(after or 0)
+        except (TypeError, ValueError):
+            after = 0
+        if room == LOCAL and cfg.local_on:   # 🏠 개인서버 방: 이 서버에만
+            return self.local.list(after, user)
         if room not in cfg.rooms:
             room = cfg.rooms[0]
         with self.lock:
@@ -364,20 +386,25 @@ class Hub:
             if idle:
                 self.wake.set()
         msgs = self.merge(room, [], "")
-        try:
-            after = int(after or 0)
-        except (TypeError, ValueError):
-            after = 0
+        nick = get_nick(user) if user else ""
+        msgs = [dict(m, own=bool(nick) and m["mine"] and m["nick"] == nick) for m in msgs if m["id"] > after]
         with self.lock:
             err = self._room(room)["error"]
             gone = list(self._room(room)["gone"][-100:])
-        return {"room": room, "messages": [m for m in msgs if m["id"] > after][-FETCH:], "error": err,
+        return {"room": room, "messages": msgs[-FETCH:], "error": err,
                 "gone": gone, "cleared": moderation()["cleared"].get(room, 0)}
 
     # ── 지우기 ──
-    def delete_message(self, mid, user, admin):
+    def delete_message(self, mid, user, admin, room=None):
         """이 서버에서 쓴 글을 릴레이에서 지운다 (모든 서버에서 사라짐). 본인 글, 관리자는 이 서버의 누구 글이든."""
         mid = int(mid)
+        if room == LOCAL:
+            try:
+                if not self.local.delete(mid, user, admin):
+                    raise RelayError("지울 글을 찾지 못했습니다 (화면을 새로 고쳐 보세요).")
+            except PermissionError as e:
+                raise RelayError(str(e))
+            return LOCAL
         with self.lock:
             found = next(((room, m) for room, st in self.rooms.items() for m in st["msgs"] if m["id"] == mid), None)
         if not found:
@@ -402,6 +429,8 @@ class Hub:
     def clear_room(self, room, delete_own=False):
         """방청소: 이 서버 화면에서 지금까지의 글을 지운다. delete_own이면 이 서버가 쓴 글을 릴레이에서도 지운다."""
         cfg = self.get_cfg()
+        if room == LOCAL and cfg.local_on:
+            return self.local.clear()
         if room not in cfg.rooms:
             raise RelayError("없는 방입니다.")
         self.fetch(room)
@@ -435,7 +464,7 @@ class Hub:
             raise RelayError("채팅이 꺼져 있습니다.")
         if cfg.text("WRITE_ROLE") == "admin" and not admin:
             raise RelayError("이 서버에서는 관리자만 글을 쓸 수 있습니다.")
-        if room not in cfg.rooms:
+        if not cfg.room_ok(room):
             raise RelayError("없는 방입니다.")
         nick = get_nick(user)
         if not nick:
@@ -460,6 +489,15 @@ class Hub:
                 raise RelayError("너무 빨리 쓰고 있어요. 잠시 뒤에 다시 써 주세요 (1분에 %d번)." % per)
             times.append(now)
             self.sent[user] = times
+        if room == LOCAL:   # 🏠 개인서버 방: 이 서버에 저장, 부르면 독서도우미가 답한다
+            key = ""
+            if image:
+                key = "i" + secrets.token_hex(8)[:15]
+                self.local.put_image(key, image)
+            m = self.local.add(nick, server_name(cfg), text, user=user, img=key)
+            if localroom.called(cfg, text) and localroom.bot_ready(cfg):
+                self.local.summon(cfg, server_name(cfg), nick)
+            return self.local.view(m, user)
         key = ""
         try:
             r = self.relay(cfg)
@@ -481,7 +519,8 @@ class Hub:
                     self.sent[user].remove(now)
             raise
         msgs = self.merge(room, [rec] if rec else [], r.user_id)
-        return next((m for m in reversed(msgs) if rec and m["id"] == rec.get("id")), None)
+        m = next((m for m in reversed(msgs) if rec and m["id"] == rec.get("id")), None)
+        return dict(m, own=True) if m else None
 
     # 채팅 그림 (room '@img' 글, 열쇠 = nick 칸). 받은 것은 메모리에 기억 (최대 40MB)
     def _img_put(self, key, data, src):
@@ -497,6 +536,9 @@ class Hub:
         key = str(key or "")
         if not re.match(r"^i[0-9a-f]{15}$", key):
             return None
+        local = self.local.image(key)   # 🏠 개인서버 방 그림
+        if local:
+            return local
         with self.lock:
             hit = self.images.get(key)
         if hit is None:

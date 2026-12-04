@@ -14,7 +14,7 @@ from flask import request, session
 
 from plugins.metadata.base import BaseMetadataProvider
 
-from . import bochat
+from . import bochat, localroom
 
 log = logging.getLogger(__name__)
 HUB = None
@@ -28,6 +28,17 @@ def _version():
         return ""
 
 
+def _room_ids(cfg):
+    """방 목록: [전체 …] (릴레이) + [🏠 개인서버] (이 서버)"""
+    return list(cfg.rooms) + ([bochat.LOCAL] if cfg.local_on else [])
+
+
+def _room_title(cfg, room):
+    if room == bochat.LOCAL:
+        return "🏠 " + (cfg.text("LOCAL_ROOM_NAME") or bochat.server_name(cfg))
+    return room
+
+
 class YmBoChatMetadataProvider(BaseMetadataProvider):
     id = "ym_bo_chat"
     name = "BO 채팅 (서버끼리 채팅)"
@@ -38,6 +49,17 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
          "description": "다른 서버 사람들에게 '대화명@서버 이름'으로 보입니다. 비워 두면 사람들이 접속한 주소(예: books.zeeps.net)를 씁니다."},
         {"key": "ROOMS", "label": "채팅방 (쉼표로 구분, 최대 8개)", "type": "text", "default": "전체",
          "description": "방 이름이 같은 다른 서버와 같은 방이 됩니다. 예: 전체, 만화, 소설"},
+        {"key": "LOCAL_ROOM", "label": "🏠 개인서버 방 켜기", "type": "checkbox", "default": True,
+         "description": "이 서버(같은 도메인)로 들어온 사람끼리만 쓰는 방. 이 서버에만 저장되고 릴레이를 쓰지 않습니다."},
+        {"key": "LOCAL_ROOM_NAME", "label": "개인서버 방 이름 (비우면 사용 중인 도메인)", "type": "text", "default": ""},
+        {"key": "BOT_ENABLED", "label": "독서도우미 켜기 (개인서버 방에서 '@독서도우미'로 부름)", "type": "checkbox", "default": True},
+        {"key": "LLM_BASE_URL", "label": "LiteLLM 주소 (OpenAI 호환)", "type": "text", "default": "",
+         "description": "예: http://litellm:4000/v1 또는 https://litellm.example.com/v1 — /chat/completions 를 붙여 부릅니다. 비우면 도우미가 꺼집니다."},
+        {"key": "LLM_API_KEY", "label": "LiteLLM 키 (없으면 비움)", "type": "password", "default": ""},
+        {"key": "LLM_MODEL", "label": "LiteLLM 모델 이름", "type": "text", "default": "",
+         "description": "LiteLLM에 등록한 model_name (예: gpt-4o-mini, claude-sonnet 등)"},
+        {"key": "BOT_NAME", "label": "도우미 이름", "type": "text", "default": "독서도우미"},
+        {"key": "BOT_PROMPT", "label": "도우미 성격·지시 (비우면 기본 독서도우미)", "type": "text", "default": ""},
         {"key": "WRITE_ROLE", "label": "글 쓰기", "type": "select", "default": "all",
          "options": [{"value": "all", "label": "로그인한 모두"}, {"value": "admin", "label": "관리자만 (나머지는 읽기만)"}]},
         {"key": "USER_PER_MIN", "label": "사람마다 1분에 쓸 수 있는 글 수", "type": "text", "default": "6"},
@@ -109,35 +131,37 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
     def _unread(self, hub, cfg, user, ctx):
         if not cfg.enabled:
             return {"ok": True, "enabled": False, "latest": 0, "count": 0, "rooms": {}, "preview": [], "me": user}
-        try:
-            after = int(ctx.get("after") or 0)
-        except (TypeError, ValueError):
-            after = 0
-        nick = bochat.get_nick(user)
-        latest, count, rooms, preview = 0, 0, {}, []
-        for room in cfg.rooms:
-            msgs = hub.list(room, 0)["messages"]
-            others = [m for m in msgs if not (m["mine"] and m["nick"] == nick)]
-            n = sum(1 for m in others if m["id"] > after)
+        seen = ctx.get("seen") if isinstance(ctx.get("seen"), dict) else {}   # {방: 읽은 마지막 번호}
+        count, rooms, latest, preview = 0, {}, {}, []
+        for room in _room_ids(cfg):
+            msgs = hub.list(room, 0, user=user)["messages"]
+            top = max([0] + [m["id"] for m in msgs])
+            latest[room] = top
+            try:
+                base = int(seen[room]) if room in seen else top   # 처음 보는 방은 지금까지를 읽은 것으로
+            except (TypeError, ValueError):
+                base = top
+            n = sum(1 for m in msgs if not m.get("own") and m["id"] > base)
             rooms[room] = n
             count += n
-            latest = max([latest] + [m["id"] for m in msgs])
-            preview += msgs[-3:]
-        preview = sorted(preview, key=lambda m: m["id"])[-3:]
+            preview += [dict(m, _k=(m.get("at") or "", m["id"])) for m in msgs[-3:]]
+        preview = sorted(preview, key=lambda m: m["_k"])[-3:]
         return {"ok": True, "enabled": True, "latest": latest, "count": count, "rooms": rooms, "me": user,
-                "preview": [{"id": m["id"], "nick": m["nick"], "server": m["server"], "text": (("📷 " + (m["text"] or "사진")) if m.get("img") else m["text"])[:80], "room": m["room"]} for m in preview]}
+                "preview": [{"id": m["id"], "nick": m["nick"], "server": m["server"], "text": (("📷 " + (m["text"] or "사진")) if m.get("img") else m["text"])[:80], "room": m["room"],
+                            "room_title": _room_title(cfg, m["room"]), "bot": bool(m.get("bot"))} for m in preview]}
 
     def _handle(self, action_id, ctx, user, admin):
         cfg = self._cfg()
         hub = self.hub()
         if action_id == "state":
-            return {"ok": True, "enabled": cfg.enabled, "rooms": cfg.rooms, "admin": admin, "me": user,
+            return {"ok": True, "enabled": cfg.enabled, "rooms": [{"id": r, "title": _room_title(cfg, r), "local": r == bochat.LOCAL} for r in _room_ids(cfg)],
+                    "bot": localroom.bot_name(cfg), "bot_ready": cfg.local_on and localroom.bot_ready(cfg), "admin": admin, "me": user,
                     "nick": bochat.get_nick(user), "avatar": bochat.get_profile(user).get("avatar", ""), "server": bochat.server_name(cfg), "can_write": cfg.enabled and (cfg.text("WRITE_ROLE") != "admin" or admin),
                     "max_len": cfg.num("MAX_LEN", 10, 1000), "poll": max(2, cfg.num("POLL_SEC", 2, 60) - 1), "version": _version()}
         if action_id == "watch_js":   # 새 글 배지 감시 (홈 위젯·채팅 탭이 한 번 켠다)
             with open(os.path.join(bochat.PLUGIN_DIR, "watch.js"), encoding="utf-8") as f:
                 return {"ok": True, "js": f.read()}
-        if action_id == "unread":   # 새 글 수 (after 뒤로, 내가 쓴 것 빼고) + 미리 보기
+        if action_id == "unread":   # 방마다 새 글 수 (seen 뒤로, 내가 쓴 것 빼고) + 미리 보기
             return self._unread(hub, cfg, user, ctx)
         if action_id in ("nick", "profile_save"):   # 내 대화명·프로필 저장 (그림은 화면이 줄여서 data: 주소로)
             return self._save_profile(hub, user, ctx)
@@ -148,7 +172,7 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         if not cfg.enabled:
             return {"ok": False, "error": "관리자가 채팅을 꺼 두었습니다."}
         if action_id == "list":
-            out = hub.list(str(ctx.get("room") or ""), ctx.get("after") or 0)
+            out = hub.list(str(ctx.get("room") or ""), ctx.get("after") or 0, user=user)
             out["ok"] = True
             return out
         if action_id == "profiles":   # 글쓴이들의 작은 프로필 (사진·소개), 한 번에 6명까지
@@ -165,7 +189,7 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
             msg = hub.send(str(ctx.get("room") or ""), ctx.get("text"), user, admin, image=ctx.get("image"))
             return {"ok": True, "message": msg}
         if action_id == "delete":   # 글 지우기 (내 글 / 관리자는 이 서버 사람 글) - 릴레이에서 지워 모든 서버에서 사라짐
-            room = hub.delete_message(ctx.get("id") or 0, user, admin)
+            room = hub.delete_message(ctx.get("id") or 0, user, admin, room=str(ctx.get("room") or ""))
             return {"ok": True, "id": int(ctx.get("id") or 0), "room": room}
         if not admin:
             return {"ok": False, "error": "관리자만 할 수 있습니다."}

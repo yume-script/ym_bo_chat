@@ -84,3 +84,14 @@
 .ybc-view[hidden] { display: none; }
 .ybc-view img { max-width: 94vw; max-height: 94vh; border-radius: 6px; }
 .ybc.drop .ybc-list { outline: 2px dashed var(--app-accent, #5b8def); outline-offset: -6px; }
+
+/* 🏠 개인서버 방 · 독서도우미 */
+.ybc-callbot { border: 1px solid rgba(var(--app-panel-border-rgb, 128,128,128), 0.3); background: transparent; color: inherit; border-radius: 10px; padding: 0 10px; cursor: pointer; font-size: 1.1rem; }
+.ybc-msg.bot .ybc-av { background: linear-gradient(135deg, #f6d365, #fda085); font-size: 1.2rem; cursor: default; }
+.ybc-msg.bot .ybc-who { cursor: default; }
+.ybc-msg.bot .ybc-text { background: rgba(253, 160, 133, 0.16); border: 1px solid rgba(253, 160, 133, 0.45); }
+.ybc-tag { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 999px; background: #fda085; color: #fff; font-size: 0.68rem; font-weight: 700; vertical-align: middle; }
+.ybc-typing { padding: 4px 12px; font-size: 0.82rem; opacity: 0.75; }
+.ybc-typing::after { content: ''; display: inline-block; width: 1.2em; text-align: left; animation: ybc-dots 1.2s steps(4) infinite; }
+@keyframes ybc-dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }
+.ybc-room.local { border-style: dashed; }

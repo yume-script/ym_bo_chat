@@ -27,7 +27,9 @@ def make(relay, **cfg):
 def test_send_and_list_roundtrip(relay):
     p, mod = make(relay, ROOMS="전체, 만화")
     st = fakecore.act(p, "state")
-    assert st["ok"] and st["rooms"] == ["전체", "만화"] and st["admin"] and st["can_write"]
+    assert st["ok"] and [r["id"] for r in st["rooms"]] == ["전체", "만화", "@local"]
+    assert st["rooms"][2] == {"id": "@local", "title": "🏠 테스트서버", "local": True} and not st["bot_ready"]
+    assert st["ok"] and st["admin"] and st["can_write"]
     first = fakecore.act(p, "list", {"room": "전체"})
     assert first["ok"] and first["messages"] == [] and first["error"] == ""
     sent = fakecore.act(p, "send", {"room": "전체", "text": "  안녕하세요\x00 "})
@@ -216,7 +218,7 @@ def test_profile_publish_and_read_from_other_server(relay):
     # 프로필 글은 채팅방에 안 나온다, '@'로 시작하는 방 이름은 못 만든다
     assert fakecore.act(p, "list", {"room": "전체"})["messages"] == []
     fakecore.PLUGIN_CONFIG["ym_bo_chat"]["ROOMS"] = "@profile"
-    assert fakecore.act(p, "state")["rooms"] == ["profile"]
+    assert [r["id"] for r in fakecore.act(p, "state")["rooms"]] == ["profile", "@local"]
     fakecore.PLUGIN_CONFIG["ym_bo_chat"]["ROOMS"] = "전체"
     # 다른 서버(B)에서 본다: 작은 프로필은 배경 없이, 카드는 배경까지
     pb, modb = fakecore.setup(relay.url, nick="비서버", SERVER_NAME="b.example.org")
@@ -272,15 +274,18 @@ def test_unread_counts_others_and_widget(relay):
     relay.add("o", {"room": "만화", "nick": "철수", "text": "만화 얘기 " * 20, "server": "b.net"})
     hub = p.hub()
     hub.fetch("전체"); hub.fetch("만화")
-    u = fakecore.act(p, "unread", {"after": 0})
-    assert u["count"] == 2 and u["rooms"] == {"전체": 1, "만화": 1} and u["latest"] == 3 and u["me"] == "admin"
+    z = {"전체": 0, "만화": 0, "@local": 0}
+    u = fakecore.act(p, "unread", {"seen": z})
+    assert u["count"] == 2 and u["rooms"] == {"전체": 1, "만화": 1, "@local": 0} and u["me"] == "admin"
+    assert u["latest"] == {"전체": 2, "만화": 3, "@local": 0}
     assert [m["nick"] for m in u["preview"]] == ["관리자", "철수", "철수"] and len(u["preview"][-1]["text"]) == 80
-    assert fakecore.act(p, "unread", {"after": 2})["count"] == 1
-    assert fakecore.act(p, "unread", {"after": 3})["count"] == 0
+    assert fakecore.act(p, "unread", {"seen": dict(z, 전체=2)})["count"] == 1
+    assert fakecore.act(p, "unread", {"seen": {"전체": 2, "만화": 3}})["count"] == 0
+    assert fakecore.act(p, "unread", {})["count"] == 0   # 처음 보는 방은 읽은 것으로
     # 같은 서버의 다른 사람이 쓴 글은 새 글로 센다
     fakecore.SESSION.update(username="kim", role="user")
     fakecore.act(p, "nick", {"nick": "김씨"})
-    assert fakecore.act(p, "unread", {"after": 0})["count"] == 3
+    assert fakecore.act(p, "unread", {"seen": z})["count"] == 3
     fakecore.PLUGIN_CONFIG["ym_bo_chat"]["CHAT_ENABLED"] = False
     assert fakecore.act(p, "unread", {})["enabled"] is False
     assert mine["id"] == 1
@@ -330,7 +335,7 @@ def test_clear_room(relay):
     lst = fakecore.act(p, "list", {"room": "전체"})
     assert lst["messages"] == [] and lst["cleared"] == 2
     assert len(relay.rows) == 4
-    assert fakecore.act(p, "unread", {"after": 0})["rooms"]["전체"] == 0
+    assert fakecore.act(p, "unread", {"seen": {"전체": 0}})["rooms"]["전체"] == 0
     # 청소 뒤 새 글은 보인다
     relay.add("o", {"room": "전체", "nick": "철수", "text": "청소 뒤", "server": "b.net"})
     p.hub().fetch("전체")
@@ -370,7 +375,7 @@ def test_image_attach_roundtrip(relay):
     fakecore.act(pb, "image", {"key": m["img"]})
     assert finds() == n   # 기억
     assert fakecore.act(pb, "image", {"key": "../etc"})["image"] == ""
-    assert fakecore.act(pb, "unread", {"after": 0})["preview"][-1]["text"].startswith("📷")
+    assert fakecore.act(pb, "unread", {})["preview"][-1]["text"].startswith("📷")
     # 지우면 그림도 지움 (다시 A 서버로)
     fakecore.PLUGIN_CONFIG["ym_bo_chat"] = cfg_a
     os.environ["YM_BO_CHAT_DATA_DIR"] = dir_a
@@ -398,3 +403,153 @@ def test_image_checks(relay):
     relay.users["evil"] = "t"
     relay.add("evil", {"room": "@img", "nick": "iaaaaaaaaaaaaaaa", "text": "javascript:alert(1)", "server": "e"})
     assert fakecore.act(p, "image", {"key": "iaaaaaaaaaaaaaaa"})["image"] == ""
+
+
+# ── 🏠 개인서버 방 · 독서도우미 ──
+import http.server  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
+
+
+class FakeLLM:
+    """LiteLLM 흉내 (OpenAI 호환 /v1/chat/completions)"""
+    def __init__(self, answer="안녕하세요, 독서도우미예요!", status=200, delay=0):
+        self.bodies, self.headers = [], []
+        me = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                me.bodies.append(body)
+                me.headers.append(dict(self.headers))
+                me.path = self.path
+                time.sleep(delay)
+                out = json.dumps({"choices": [{"message": {"role": "assistant", "content": answer}}]} if status == 200
+                                 else {"error": "bad model"}).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(out)
+
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.url = "http://127.0.0.1:%d/v1" % self.srv.server_port
+
+    def stop(self):
+        self.srv.shutdown()
+
+
+def wait_for(fn, sec=5):
+    end = time.time() + sec
+    while time.time() < end:
+        v = fn()
+        if v:
+            return v
+        time.sleep(0.05)
+    return fn()
+
+
+def test_local_room_is_only_on_this_server(relay):
+    p, mod = make(relay)
+    a = fakecore.act(p, "send", {"room": "@local", "text": "우리끼리 이야기"})
+    assert a["ok"] and a["message"]["room"] == "@local" and a["message"]["own"] and a["message"]["src"] == "local"
+    # 같은 도메인으로 들어온 다른 사람도 함께 본다 (내 글이 아니라 왼쪽에)
+    fakecore.SESSION.update(username="kim", role="user")
+    fakecore.act(p, "nick", {"nick": "김씨"})
+    calls = len(relay.calls)   # (대화명은 릴레이에 알림)
+    b = fakecore.act(p, "send", {"room": "@local", "text": "네 반가워요"})
+    lst = fakecore.act(p, "list", {"room": "@local"})
+    assert [(m["nick"], m["own"]) for m in lst["messages"]] == [("관리자", False), ("김씨", True)]
+    assert fakecore.act(p, "list", {"room": "@local", "after": a["message"]["id"]})["messages"][0]["text"] == "네 반가워요"
+    assert len(relay.calls) == calls and not any("@local" in json.dumps(r, ensure_ascii=False) for r in relay.rows)
+    assert not any("우리끼리" in json.dumps(c) for c in relay.calls)   # 릴레이에는 안 간다
+    # 남의 글은 못 지우고, 관리자는 지운다
+    assert "내가 쓴 글만" in fakecore.act(p, "delete", {"id": a["message"]["id"], "room": "@local"})["error"]
+    assert fakecore.act(p, "delete", {"id": b["message"]["id"], "room": "@local"})["ok"]
+    fakecore.SESSION.update(username="admin", role="admin")
+    lst = fakecore.act(p, "list", {"room": "@local"})
+    assert b["message"]["id"] in lst["gone"] and len(lst["messages"]) == 1
+    # 새 글 수: 방마다 따로
+    u = fakecore.act(p, "unread", {"seen": {"@local": 0, "전체": 0}})
+    assert u["rooms"]["@local"] == 0   # 내 글뿐
+    fakecore.SESSION.update(username="kim", role="user")
+    assert fakecore.act(p, "unread", {"seen": {"@local": 0}})["rooms"]["@local"] == 1
+    assert fakecore.act(p, "unread", {"seen": {"@local": 0}})["preview"][-1]["room_title"] == "🏠 테스트서버"
+    # 그림도 이 서버에
+    pic = "data:image/png;base64," + "A" * 400
+    c = fakecore.act(p, "send", {"room": "@local", "text": "", "image": pic})["message"]
+    assert c["img"] and fakecore.act(p, "image", {"key": c["img"]})["image"] == pic
+    # 방청소 (관리자): 정말로 지운다, 그림도
+    assert "관리자만" in fakecore.act(p, "clear", {"room": "@local"})["error"]
+    fakecore.SESSION.update(username="admin", role="admin")
+    r = fakecore.act(p, "clear", {"room": "@local"})
+    assert r["ok"] and r["deleted"] == 2 and fakecore.act(p, "list", {"room": "@local"})["messages"] == []
+    assert fakecore.act(p, "image", {"key": c["img"]})["image"] == ""
+    # 끄면 방도 없다
+    fakecore.PLUGIN_CONFIG["ym_bo_chat"]["LOCAL_ROOM"] = False
+    assert [x["id"] for x in fakecore.act(p, "state")["rooms"]] == ["전체"]
+    assert "없는 방" in fakecore.act(p, "send", {"room": "@local", "text": "x"})["error"]
+
+
+def test_local_room_works_without_relay():
+    p, _ = fakecore.setup("http://127.0.0.1:9", LOCAL_ROOM_NAME="우리 서재")
+    assert fakecore.act(p, "state")["rooms"][-1]["title"] == "🏠 우리 서재"
+    assert fakecore.act(p, "send", {"room": "@local", "text": "릴레이 없어도"})["ok"]
+    assert fakecore.act(p, "list", {"room": "@local"})["messages"][0]["text"] == "릴레이 없어도"
+
+
+def test_doumi_answers_in_local_room(relay):
+    llm = FakeLLM(answer="관리자님, '어린 왕자'를 추천해요.")
+    try:
+        p, mod = make(relay, LLM_BASE_URL=llm.url, LLM_MODEL="gpt-test", LLM_API_KEY="sk-test")
+        st = fakecore.act(p, "state")
+        assert st["bot_ready"] and st["bot"] == "독서도우미"
+        fakecore.act(p, "send", {"room": "@local", "text": "그냥 수다"})
+        time.sleep(0.2)
+        assert llm.bodies == []   # 부르지 않으면 조용
+        fakecore.act(p, "send", {"room": "@local", "text": "@독서도우미 짧은 책 추천해 줘"})
+        lst = wait_for(lambda: [m for m in fakecore.act(p, "list", {"room": "@local"})["messages"] if m["bot"]])
+        assert lst and lst[0]["text"] == "관리자님, '어린 왕자'를 추천해요." and lst[0]["nick"] == "독서도우미"
+        assert lst[0]["src"] == "bot" and not lst[0]["own"]
+        body = llm.bodies[0]
+        assert llm.path == "/v1/chat/completions" and body["model"] == "gpt-test"
+        assert llm.headers[0]["Authorization"] == "Bearer sk-test"
+        assert body["messages"][0]["role"] == "system" and "독서도우미" in body["messages"][0]["content"]
+        assert body["messages"][1:] == [{"role": "user", "content": "관리자: 그냥 수다"},
+                                        {"role": "user", "content": "관리자: @독서도우미 짧은 책 추천해 줘"}]
+        # 같은 서버 다른 사람이 '@도우미'로 불러도, 이전 답이 assistant로 간다
+        fakecore.SESSION.update(username="kim", role="user")
+        fakecore.act(p, "nick", {"nick": "김씨"})
+        fakecore.act(p, "send", {"room": "@local", "text": "@도우미 그 책 줄거리는?"})
+        wait_for(lambda: len(llm.bodies) == 2)
+        wait_for(lambda: len([m for m in fakecore.act(p, "list", {"room": "@local"})["messages"] if m["bot"]]) == 2)
+        assert llm.bodies[1]["messages"][-2]["role"] == "assistant" and llm.bodies[1]["messages"][-1]["content"].startswith("김씨:")
+        # 전체 방에서는 부르지 않는다
+        fakecore.act(p, "send", {"room": "전체", "text": "@독서도우미 여기서도?"})
+        time.sleep(0.2)
+        assert len(llm.bodies) == 2
+        # 도우미 끄기
+        fakecore.PLUGIN_CONFIG["ym_bo_chat"]["BOT_ENABLED"] = False
+        assert not fakecore.act(p, "state")["bot_ready"]
+        fakecore.act(p, "send", {"room": "@local", "text": "@독서도우미 있어요?"})
+        time.sleep(0.2)
+        assert len(llm.bodies) == 2
+    finally:
+        llm.stop()
+
+
+def test_doumi_typing_and_errors(relay):
+    llm = FakeLLM(status=400, delay=0.5)
+    try:
+        p, _ = make(relay, LLM_BASE_URL=llm.url, LLM_MODEL="없는모델", BOT_NAME="책벌레")
+        fakecore.act(p, "send", {"room": "@local", "text": "@책벌레 안녕"})
+        assert wait_for(lambda: fakecore.act(p, "list", {"room": "@local"})["typing"] == "책벌레", 2)
+        got = wait_for(lambda: [m for m in fakecore.act(p, "list", {"room": "@local"})["messages"] if m["bot"]])
+        assert got[0]["nick"] == "책벌레" and "LiteLLM 오류 400" in got[0]["text"]
+        assert fakecore.act(p, "list", {"room": "@local"})["typing"] == ""
+        assert "책벌레" in llm.bodies[0]["messages"][0]["content"]   # 기본 성격 속 이름도 바뀜
+    finally:
+        llm.stop()
