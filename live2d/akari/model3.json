@@ -9,21 +9,21 @@
   "Motions": {
    "Idle": [
     {
-     "File": "motions/Idle_2.motion3.json",
+     "File": "animations/Idle_2.motion3.json",
      "FadeInTime": 0.5,
      "FadeOutTime": 0.5
     }
    ],
    "Joy": [
     {
-     "File": "motions/Love.motion3.json",
+     "File": "animations/Love.motion3.json",
      "FadeInTime": 0.5,
      "FadeOutTime": 0.5
     }
    ],
    "Shock": [
     {
-     "File": "motions/Shock.motion3.json",
+     "File": "animations/Shock.motion3.json",
      "FadeInTime": 0.5,
      "FadeOutTime": 0.5
     }

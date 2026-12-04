@@ -183,15 +183,15 @@
   }).catch(function (e) { started = false; empty('채팅을 불러오지 못했습니다: ' + e.message); }); }
 
   // ── 📚 도우미 캐릭터 (Live2D) ──
-  // Cubism Core는 Live2D 공식 주소, pixi.js·pixi-live2d-display는 jsDelivr에서 처음 한 번 받는다.
+  // 그리는 라이브러리·모델 파일은 플러그인에 내장 (못 받으면 라이브러리만 공식 주소·jsDelivr에서).
   // 모델 파일은 플러그인 동작(live2d_file)으로 받아 브라우저 Cache Storage에 버전별로 둔다. 무엇이든 실패하면 📚 단추 그대로.
+  // 그리는 라이브러리: 플러그인에 내장된 것(live2d_lib)을 먼저 쓰고, 못 받으면 공식 주소·jsDelivr에서 받는다
   var LIBS = [
-    { src: 'https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js', has: function () { return !!window.Live2DCubismCore; } },
-    { src: 'https://cdn.jsdelivr.net/npm/pixi.js@6.5.9/dist/browser/pixi.min.js', has: function () { return !!window.PIXI; } },
-    { src: 'https://cdn.jsdelivr.net/npm/pixi-live2d-display@0.4.0/dist/cubism4.min.js', has: function () { return !!(window.PIXI && window.PIXI.live2d); } }
+    { name: 'live2dcubismcore.min.js', src: 'https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js', has: function () { return !!window.Live2DCubismCore; } },
+    { name: 'pixi.min.js', src: 'https://cdn.jsdelivr.net/npm/pixi.js@6.5.9/dist/browser/pixi.min.js', has: function () { return !!window.PIXI; } },
+    { name: 'cubism4.min.js', src: 'https://cdn.jsdelivr.net/npm/pixi-live2d-display@0.4.0/dist/cubism4.min.js', has: function () { return !!(window.PIXI && window.PIXI.live2d); } }
   ];
-  function script(lib) {
-    if (lib.has()) return Promise.resolve();
+  function fromCdn(lib) {
     return new Promise(function (ok, bad) {
       var old = document.querySelector('script[src="' + lib.src + '"]');   // 다른 플러그인이 이미 부르는 중이면 기다린다
       var s = old || document.createElement('script');
@@ -201,6 +201,25 @@
       if (!old) { s.src = lib.src; s.async = false; document.head.appendChild(s); }
       else if (lib.has()) { clearTimeout(t); ok(); }
     });
+  }
+  function script(lib, info) {
+    if (lib.has()) return Promise.resolve();
+    var key = location.origin + '/__ybc_live2d/lib/' + info.ver + '/' + lib.name;
+    var store = window.caches && window.isSecureContext ? caches.open('ybc-live2d') : Promise.reject();
+    return store.then(function (c) { return c.match(key).then(function (hit) { return hit ? hit.text() : Promise.reject(); }); })
+      .catch(function () {
+        return call('live2d_lib', { name: lib.name }).then(function (r) {
+          if (!r.ok || !r.js) throw new Error(r.error || lib.name);
+          if (window.caches && window.isSecureContext) caches.open('ybc-live2d').then(function (c) { return c.put(key, new Response(r.js)); }).catch(function () {});
+          return r.js;
+        });
+      })
+      .then(function (js) {
+        if (lib.has()) return;
+        (0, eval)(js);   // 전역에서 실행 (window.Live2DCubismCore / PIXI / PIXI.live2d)
+        if (!lib.has()) throw new Error(lib.name);
+      })
+      .catch(function () { return lib.has() ? null : fromCdn(lib); });
   }
   function mime(path) {
     return /\.png$/.test(path) ? 'image/png' : /\.json$/.test(path) ? 'application/json' : 'application/octet-stream';
@@ -225,13 +244,13 @@
     if (!window.caches || !window.isSecureContext) return;
     caches.open('ybc-live2d').then(function (c) {
       return c.keys().then(function (ks) {
-        ks.forEach(function (k) { if (k.url.indexOf('/' + info.model + '/' + info.ver + '/') < 0) c.delete(k); });
+        ks.forEach(function (k) { if (k.url.indexOf('/' + info.ver + '/') < 0) c.delete(k); });
       });
     }).catch(function () {});
   }
   function startLive2D(info) {
     var meta = info.meta || {}, urls = {};
-    return LIBS.reduce(function (p, lib) { return p.then(function () { return script(lib); }); }, Promise.resolve())
+    return LIBS.reduce(function (p, lib) { return p.then(function () { return script(lib, info); }); }, Promise.resolve())
       .then(function () { return Promise.all(info.files.map(function (p) { return file(info, p).then(function (b) { urls[p] = URL.createObjectURL(b); }); })); })
       .then(function () {
         // 설정(model3.json)의 상대 경로는 그대로 두고, 읽을 때 받은 Blob 주소로 바꾼다
