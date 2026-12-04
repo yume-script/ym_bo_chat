@@ -33,10 +33,18 @@
   </form>
   <div class="ybc-note" hidden></div>
   <div class="ybc-list" aria-live="polite"><div class="ybc-empty">채팅을 불러오는 중...</div></div>
+  <div class="ybc-attach" hidden>
+    <img class="ybc-attach-img" alt="첨부할 그림">
+    <span class="ybc-attach-info"></span>
+    <button type="button" class="ybc-attach-x" title="첨부 빼기">✕</button>
+  </div>
   <form class="ybc-form" autocomplete="off">
-    <textarea class="ybc-input" rows="2" placeholder="메시지 (Enter 보내기, Shift+Enter 줄바꿈)"></textarea>
+    <button type="button" class="ybc-clip" title="그림 첨부 (붙여넣기·끌어다 놓기도 돼요)">📎</button>
+    <textarea class="ybc-input" rows="2" placeholder="메시지 (Enter 보내기, Shift+Enter 줄바꿈, 그림은 📎·붙여넣기)"></textarea>
     <button type="submit" class="ybc-send">보내기</button>
+    <input type="file" class="ybc-file-img" accept="image/*" hidden>
   </form>
+  <div class="ybc-view" hidden><img alt=""></div>
   <div class="ybc-admin" hidden></div>
   <div class="ybc-card-back" hidden>
     <div class="ybc-card" role="dialog" aria-modal="true">

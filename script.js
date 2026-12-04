@@ -85,6 +85,100 @@
       if (p) { paintAv($('.ybc-card-av'), nick, p.avatar); paintBanner($('.ybc-card-banner'), p.banner); }
     }, function () { $('.ybc-card-bio').textContent = '프로필을 불러오지 못했습니다.'; });
   }
+  // ── 채팅 그림: 보일 때 받아 온다 (한 번 받은 것은 기억) ──
+  var pics = {}, picWait = {};
+  function getPic(key) {
+    if (pics[key]) return Promise.resolve(pics[key]);
+    if (!picWait[key]) {
+      picWait[key] = call('image', { key: key }).then(function (r) {
+        delete picWait[key];
+        var d = safeImg(r.ok && r.image);
+        if (d) pics[key] = d;
+        return d;
+      }, function () { delete picWait[key]; return ''; });
+    }
+    return picWait[key];
+  }
+  function picEl(key) {
+    var wrap = el('div');
+    var wait = el('span', 'ybc-pic-wait', '📷 그림 불러오는 중...');
+    wrap.appendChild(wait);
+    var load = function () {
+      getPic(key).then(function (d) {
+        if (!d) { wait.textContent = '📷 그림을 볼 수 없습니다 (지워졌거나 받지 못함)'; return; }
+        var im = el('img', 'ybc-pic'); im.alt = '첨부 그림'; im.src = d;
+        im.onclick = function () { var v = $('.ybc-view'); v.querySelector('img').src = d; v.hidden = false; };
+        im.onload = function () { if (listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 320) listEl.scrollTop = listEl.scrollHeight; };
+        wrap.replaceChild(im, wait);
+      });
+    };
+    if ('IntersectionObserver' in window) {   // 화면에 보일 때만
+      var io = new IntersectionObserver(function (es) { if (es.some(function (e) { return e.isIntersecting; })) { io.disconnect(); load(); } }, { root: listEl, rootMargin: '300px' });
+      io.observe(wrap);
+    } else load();
+    return wrap;
+  }
+  $('.ybc-view').onclick = function () { this.hidden = true; };
+  // ── 보낼 그림 ──
+  var attach = '';
+  function setAttach(d, info) {
+    attach = d || '';
+    $('.ybc-attach').hidden = !attach;
+    $('.ybc-attach-img').src = attach || '';
+    $('.ybc-attach-info').textContent = info || '';
+  }
+  function takeFile(f) {
+    if (!f || !/^image\//.test(f.type)) { note('그림 파일만 첨부할 수 있어요.'); return; }
+    if (!S || !S.can_write) return;
+    $('.ybc-attach').hidden = false; $('.ybc-attach-info').textContent = '그림 줄이는 중...';
+    var keep = f.type === 'image/gif' && f.size * 1.37 < 420000;   // 작은 GIF는 움직임 그대로
+    (keep ? new Promise(function (ok, no) { var fr = new FileReader(); fr.onload = function () { ok(fr.result); }; fr.onerror = no; fr.readAsDataURL(f); })
+      : fitJpeg(f, 1280, 400000)).then(function (d) {
+      setAttach(d, (f.name || '붙여넣은 그림') + ' · ' + Math.round(d.length * 0.75 / 1024) + 'KB');
+      input.focus();
+    }, function (e) { setAttach(''); note(e.message || '그림을 읽지 못했습니다.'); });
+  }
+  // 긴 쪽을 size로 줄인 JPEG (자르지 않음)
+  function fitJpeg(file, size, max) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () {
+        URL.revokeObjectURL(url);
+        var s = Math.min(1, size / Math.max(img.naturalWidth, img.naturalHeight));
+        for (var tries = 0; tries < 4; tries++, s *= 0.75) {
+          var c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(img.naturalWidth * s)); c.height = Math.max(1, Math.round(img.naturalHeight * s));
+          var g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+          for (var q = 0.85; q >= 0.45; q -= 0.1) {
+            var d = c.toDataURL('image/jpeg', q);
+            if (d.length <= max) { resolve(d); return; }
+          }
+        }
+        reject(new Error('그림을 충분히 줄이지 못했습니다.'));
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('그림을 읽지 못했습니다.')); };
+      img.src = url;
+    });
+  }
+  $('.ybc-clip').onclick = function () {
+    var f = $('.ybc-file-img');
+    f.onchange = function () { var x = f.files && f.files[0]; f.value = ''; if (x) takeFile(x); };
+    f.click();
+  };
+  $('.ybc-attach-x').onclick = function () { setAttach(''); };
+  input.addEventListener('paste', function (e) {
+    var items = (e.clipboardData && e.clipboardData.items) || [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].kind === 'file' && /^image\//.test(items[i].type)) { e.preventDefault(); takeFile(items[i].getAsFile()); return; }
+    }
+  });
+  root.addEventListener('dragover', function (e) { if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0) { e.preventDefault(); root.classList.add('drop'); } });
+  root.addEventListener('dragleave', function (e) { if (e.target === root || !root.contains(e.relatedTarget)) root.classList.remove('drop'); });
+  root.addEventListener('drop', function (e) {
+    root.classList.remove('drop');
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) { e.preventDefault(); takeFile(f); }
+  });
   $('.ybc-card-close').onclick = function () { $('.ybc-card-back').hidden = true; };
   $('.ybc-card-back').addEventListener('click', function (e) { if (e.target === e.currentTarget) e.currentTarget.hidden = true; });
 
@@ -131,7 +225,8 @@
       }
     }
     body.appendChild(meta);
-    body.appendChild(el('div', 'ybc-text', m.text));
+    if (m.img) body.appendChild(picEl(m.img));
+    if (m.text || !m.img) body.appendChild(el('div', 'ybc-text', m.text));
     box.appendChild(body);
     var after = null;   // id 순서대로 (늦게 받은 남의 글이 내 글보다 앞일 수 있다)
     listEl.querySelectorAll('.ybc-msg').forEach(function (x) { if (!after && +x.dataset.id > m.id) after = x; });
@@ -204,12 +299,12 @@
   }
   function send() {
     var text = input.value.trim();
-    if (!text || sendBtn.disabled) return;
+    if ((!text && !attach) || sendBtn.disabled) return;
     if (!S.nick) { note('먼저 대화명을 정해 주세요.'); openEditor(false); return; }
     sendBtn.disabled = true;
-    call('send', { room: room, text: text }).then(function (r) {
+    call('send', { room: room, text: text, image: attach }).then(function (r) {
       if (!r.ok) { note(r.error); return; }
-      note(''); input.value = '';
+      note(''); input.value = ''; setAttach('');
       if (r.message) show([r.message], true);
     }).catch(function (e) { note('보내지 못했습니다: ' + e.message); })
       .finally(function () { sendBtn.disabled = !(S && S.can_write); input.focus(); });
@@ -472,9 +567,9 @@
     input.maxLength = r.max_len;
     if (!r.enabled) {
       listEl.textContent = ''; listEl.appendChild(el('div', 'ybc-empty', '관리자가 채팅을 꺼 두었습니다.'));
-      input.disabled = sendBtn.disabled = true; loadAdmin(); return;
+      input.disabled = sendBtn.disabled = $('.ybc-clip').disabled = true; loadAdmin(); return;
     }
-    if (!r.can_write) { input.disabled = sendBtn.disabled = true; input.placeholder = '이 서버에서는 관리자만 글을 쓸 수 있습니다 (읽기만 가능)'; }
+    if (!r.can_write) { input.disabled = sendBtn.disabled = $('.ybc-clip').disabled = true; input.placeholder = '이 서버에서는 관리자만 글을 쓸 수 있습니다 (읽기만 가능)'; }
     r.rooms.forEach(function (name) {
       var b = el('button', 'ybc-room', name); b.type = 'button'; b.dataset.room = name;
       b.onclick = function () { if (room !== name) pick(name); };

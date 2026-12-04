@@ -69,3 +69,18 @@
 .ybc-smp:hover { border-color: var(--app-accent, #5b8def); }
 .ybc-clean { opacity: 0.75; border-style: dashed; }
 .ybc-clean:hover { opacity: 1; }
+/* 그림 첨부 */
+.ybc-clip { border: 1px solid rgba(var(--app-panel-border-rgb, 128,128,128), 0.3); background: transparent; color: inherit; border-radius: 10px; padding: 0 10px; cursor: pointer; font-size: 1.1rem; }
+.ybc-clip:disabled { opacity: 0.4; cursor: default; }
+.ybc-attach { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 10px; background: rgba(var(--app-panel-rgb, 30,30,30), 0.45); font-size: 0.8rem; }
+.ybc-attach[hidden] { display: none; }
+.ybc-attach-img { height: 56px; max-width: 120px; border-radius: 6px; object-fit: cover; }
+.ybc-attach-info { flex: 1; opacity: 0.75; }
+.ybc-attach-x { border: 0; background: none; color: inherit; cursor: pointer; font-size: 1rem; opacity: 0.7; }
+.ybc-pic { display: block; margin: 2px 0 4px; max-width: min(260px, 60vw); max-height: 260px; border-radius: 10px; cursor: zoom-in; background: rgba(128,128,128,0.15); min-width: 80px; min-height: 60px; object-fit: contain; }
+.ybc-msg.mine .ybc-pic { margin-left: auto; }
+.ybc-pic-wait { display: inline-block; padding: 18px 22px; border-radius: 10px; background: rgba(128,128,128,0.15); font-size: 0.78rem; opacity: 0.7; }
+.ybc-view { position: fixed; inset: 0; z-index: 2001; background: rgba(0,0,0,0.85); display: flex; align-items: center; justify-content: center; cursor: zoom-out; }
+.ybc-view[hidden] { display: none; }
+.ybc-view img { max-width: 94vw; max-height: 94vh; border-radius: 6px; }
+.ybc.drop .ybc-list { outline: 2px dashed var(--app-accent, #5b8def); outline-offset: -6px; }
