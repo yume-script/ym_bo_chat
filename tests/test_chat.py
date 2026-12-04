@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import ast
 import json
+import base64
 import os
 import sys
 
@@ -904,3 +905,41 @@ def test_live2d_per_user_choice(relay):
     assert fakecore.act(p, "float_js")["live2d"]["model"] == "mao"
     r = fakecore.act(p, "live2d_set", {"model": ""})   # 기본값으로 돌아가기
     assert r["live2d"]["model"] == "hiyori" and r["characters"]["mine"] == ""
+
+
+def test_char_image(relay):
+    p, mod = make(relay)
+    y = mod.ym_bo_chat
+    png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * 64).decode()
+    ch = fakecore.act(p, "characters")["characters"]
+    assert ch["has_image"] is False and ch["image"] is False
+    assert not fakecore.act(p, "live2d_set", {"model": "img"})["ok"]          # 그림이 없으면 못 고름
+    assert not fakecore.act(p, "char_image")["ok"]
+    # 그림 파일이 아니거나 너무 크면 거절
+    assert not fakecore.act(p, "char_image_put", {"b64": base64.b64encode(b"<svg onload=x>").decode()})["ok"]
+    assert not fakecore.act(p, "char_image_put", {"b64": "!!!"})["ok"]
+    big = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * y.IMG_MAX).decode()
+    assert "너무 큽니다" in fakecore.act(p, "char_image_put", {"b64": big})["error"]
+    # 올리면 바로 그림 캐릭터 (data URL 머리도 받음)
+    r = fakecore.act(p, "char_image_put", {"b64": "data:image/png;base64," + png})
+    assert r["ok"] and r["live2d"] is None and r["characters"]["image"] and r["characters"]["mine"] == "img"
+    got = fakecore.act(p, "char_image")
+    assert got["ok"] and got["mime"] == "image/png" and got["b64"] == png
+    assert fakecore.act(p, "float_js")["characters"]["image"] is True
+    # GIF로 바꾸면 예전 PNG는 없어진다
+    gif = base64.b64encode(b"GIF89a" + b"\0" * 20).decode()
+    assert fakecore.act(p, "char_image_put", {"b64": gif})["ok"]
+    assert fakecore.act(p, "char_image")["mime"] == "image/gif"
+    assert len(os.listdir(os.path.join(mod.bochat.data_dir(), y.IMG_DIR))) == 1
+    # 다른 사람에게는 안 보임
+    fakecore.SESSION.update(username="kim", role="user", user_id=2)
+    assert not fakecore.act(p, "char_image")["ok"] and fakecore.act(p, "characters")["characters"]["has_image"] is False
+    fakecore.SESSION.update(username="admin", role="admin", user_id=1)
+    # 모델로 갔다가 다시 그림으로
+    assert fakecore.act(p, "live2d_set", {"model": "mao"})["characters"]["image"] is False
+    assert fakecore.act(p, "live2d_set", {"model": "img"})["characters"]["image"] is True
+    # 지우면 기본값으로
+    r = fakecore.act(p, "char_image_del")
+    assert r["ok"] and r["characters"]["mine"] == "" and r["live2d"]["model"] == "hiyori" and not r["characters"]["has_image"]
+    fl = open(os.path.join(ROOT, "float.js"), encoding="utf-8").read()
+    assert "char_image_put" in fl and "useImage" in fl and "ybf-pick-file" in open(os.path.join(ROOT, "float.html"), encoding="utf-8").read()
