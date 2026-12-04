@@ -6,7 +6,7 @@
   if (window.__ybcFloat) return;
   var host = document.createElement('div');
   host.id = 'ybc-float';
-  host.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:9990;';
+  host.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:1000000;';
   var shadow = host.attachShadow({ mode: 'open' });
   shadow.innerHTML = '<style>' + css + '</style>' + html;
   document.body.appendChild(host);
@@ -138,9 +138,28 @@
   avatar.addEventListener('click', function () { if (card.hidden) { open(); if (L2D) L2D.act('joy'); } else close(); });
   function chatVisible() {   // 채팅 탭을 보고 있으면 숨는다 (같은 대화가 두 번 보이지 않게)
     var c = document.querySelector('.ybc');
-    return !!c && c.isConnected && c.offsetParent !== null;
+    if (!c || !c.isConnected || c.offsetParent === null) return false;
+    var r = c.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth &&
+      getComputedStyle(c).visibility !== 'hidden';
   }
+  // 다른 플러그인의 오른쪽 아래 마스코트(3D 서재 독서도우미 등)와 겹치지 않게 그 왼쪽으로 비킨다
+  var OTHERS = ['#ym_reading-mate-mascot'];
+  function dodge() {
+    var right = 18;
+    OTHERS.forEach(function (sel) {
+      var o = document.querySelector(sel);
+      if (!o || o === host || !o.getClientRects().length || getComputedStyle(o).visibility === 'hidden') return;   // 고정 위치라 offsetParent는 늘 null
+      var r = o.getBoundingClientRect();
+      if (r.width && r.height && r.bottom > innerHeight - 260 && r.right > innerWidth - 260) right = Math.max(right, innerWidth - r.left + 12);
+    });
+    var v = Math.min(right, Math.max(18, innerWidth - 200)) + 'px';
+    if (host.style.right !== v) host.style.right = v;
+  }
+  dodge();
+  window.addEventListener('resize', dodge);
   setInterval(function () {
+    dodge();
     var hide = chatVisible();
     if (hide && host.style.display !== 'none') { host.style.display = 'none'; clearTimeout(timer); if (L2D) L2D.pause(true); }
     else if (!hide && host.style.display === 'none') { host.style.display = ''; if (opened()) poll(); if (L2D) L2D.pause(false); }
