@@ -186,6 +186,135 @@
   $('.ybc-card-close').onclick = function () { $('.ybc-card-back').hidden = true; };
   $('.ybc-card-back').addEventListener('click', function (e) { if (e.target === e.currentTarget) e.currentTarget.hidden = true; });
 
+  // ── 글 모양: 주소 → 링크, **굵게**, `코드`, @대화명 ──
+  var URL_RE = /https?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]}]/g;
+  function firstUrl(t) { var m = (t || '').match(URL_RE); return m ? m[0] : ''; }
+  function inline(parent, t) {   // **굵게**, `코드`, @이름
+    var re = /\*\*([^*\n]+)\*\*|`([^`\n]+)`|@([^\s@]{2,20})/g, at = 0, x;
+    while ((x = re.exec(t))) {
+      if (x.index > at) parent.appendChild(document.createTextNode(t.slice(at, x.index)));
+      if (x[1] != null) parent.appendChild(el('b', '', x[1]));
+      else if (x[2] != null) parent.appendChild(el('code', '', x[2]));
+      else parent.appendChild(el('span', 'ybc-at' + (S && x[3] === S.nick ? ' me' : ''), '@' + x[3]));
+      at = re.lastIndex;
+    }
+    if (at < t.length) parent.appendChild(document.createTextNode(t.slice(at)));
+  }
+  function richText(t) {
+    var box = el('div', 'ybc-text'), at = 0, x;
+    t = t || '';
+    URL_RE.lastIndex = 0;
+    while ((x = URL_RE.exec(t))) {
+      if (x.index > at) inline(box, t.slice(at, x.index));
+      var a = el('a', '', x[0].length > 60 ? x[0].slice(0, 57) + '…' : x[0]);
+      a.href = x[0]; a.target = '_blank'; a.rel = 'noopener noreferrer nofollow'; a.title = x[0];
+      box.appendChild(a);
+      at = URL_RE.lastIndex;
+    }
+    if (at < t.length) inline(box, t.slice(at));
+    return box;
+  }
+  var previews = {};
+  function previewEl(url) {   // 링크 미리 보기 (제목·설명만, 서버가 읽어 옴)
+    var card = el('a', 'ybc-link'); card.hidden = true;
+    card.href = url; card.target = '_blank'; card.rel = 'noopener noreferrer nofollow';
+    if (!previews[url]) previews[url] = call('preview', { url: url }).then(function (r) { return r.ok && r.preview; }, function () { return null; });
+    previews[url].then(function (p) {
+      if (!p || !p.title) return;
+      card.appendChild(el('div', 'ybc-link-site', p.site || ''));
+      card.appendChild(el('div', 'ybc-link-title', p.title));
+      if (p.desc) card.appendChild(el('div', 'ybc-link-desc', p.desc));
+      card.hidden = false;
+    });
+    return card;
+  }
+  // ── 답장 ──
+  var replyTo = null;
+  function quoteEl(q) {
+    var d = el('div', 'ybc-quote');
+    if (q.missing) { d.textContent = '↩ 이전 글'; return d; }
+    d.appendChild(el('b', '', '↩ ' + q.nick + (q.server && !q.bot ? '@' + q.server : '') + ' '));
+    d.appendChild(document.createTextNode((q.img ? '📷 ' : '') + ((q.text || '').replace(/\*\*|`/g, '') || (q.img ? '사진' : ''))));
+    d.title = '원래 글 보기';
+    d.onclick = function () {
+      var t = listEl.querySelector('.ybc-msg[data-id="' + q.id + '"]');
+      if (!t) { note('원래 글이 화면에 없습니다 (오래된 글).'); return; }
+      t.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      t.classList.add('flash'); setTimeout(function () { t.classList.remove('flash'); }, 1600);
+    };
+    return d;
+  }
+  function setReply(m) {
+    replyTo = m;
+    var bar = $('.ybc-replybar');
+    bar.hidden = !m;
+    if (m) {
+      bar.querySelector('.ybc-replybar-text').textContent = '↩ ' + m.nick + (m.server ? '@' + m.server : '') + ': ' + ((m.img ? '📷 ' : '') + (m.text || '')).slice(0, 80);
+      input.focus();
+    }
+  }
+  $('.ybc-replybar-x').onclick = function () { setReply(null); };
+  // ── 공감 ──
+  var pending = {};   // 글 번호 → 보낼 고른 것 (잠깐 모았다가 한 번에)
+  function paintReacts(box) {
+    var rx = box._rx || box.querySelector('.ybc-reacts'); if (!rx) return;
+    rx.textContent = '';
+    (box._react || []).forEach(function (r) {
+      var c = el('button', 'ybc-chip' + (r.me ? ' me' : ''), r.e + ' ' + r.n); c.type = 'button';
+      c.title = (r.who || []).join(', ');
+      c.onclick = function () { if (S && S.can_write) toggleReact(box, r.e); };
+      rx.appendChild(c);
+    });
+  }
+  function toggleReact(box, e) {
+    var list = (box._react || []).map(function (r) { return { e: r.e, n: r.n, me: r.me, who: r.who }; });
+    var hit = list.filter(function (r) { return r.e === e; })[0];
+    if (hit) { hit.me = !hit.me; hit.n += hit.me ? 1 : -1; } else list.push({ e: e, n: 1, me: true, who: [] });
+    list = list.filter(function (r) { return r.n > 0; });
+    var order = (S && S.emojis) || []; list.sort(function (a, b) { return order.indexOf(a.e) - order.indexOf(b.e); });
+    box._react = list; paintReacts(box);
+    var id = +box.dataset.id, rm = room;
+    clearTimeout(pending[id]);
+    pending[id] = setTimeout(function () {   // 여러 번 눌러도 마지막 것만 한 번 보낸다
+      delete pending[id];
+      var mine = (box._react || []).filter(function (r) { return r.me; }).map(function (r) { return r.e; });
+      call('react', { room: rm, id: id, emojis: mine }).then(function (r) {
+        if (!r.ok) { note(r.error); return; }
+        box._react = r.react || []; paintReacts(box);
+      });
+    }, 1200);
+  }
+  var picker = null;
+  function openPicker(box, anchor) {
+    if (picker) picker.remove();
+    picker = el('div', 'ybc-picker');
+    ((S && S.emojis) || []).forEach(function (e) {
+      var b = el('button', '', e); b.type = 'button';
+      b.onclick = function (ev) { ev.stopPropagation(); toggleReact(box, e); picker.remove(); picker = null; };
+      picker.appendChild(b);
+    });
+    anchor.parentNode.insertBefore(picker, anchor.nextSibling);
+  }
+  document.addEventListener('click', function () { if (picker) { picker.remove(); picker = null; } });
+  function applyReacts(map) {   // 다른 사람 공감이 바뀌면
+    if (!map) return;
+    listEl.querySelectorAll('.ybc-msg').forEach(function (box) {
+      var id = box.dataset.id;
+      if (!(id in map) || pending[id]) return;
+      var a = JSON.stringify(box._react || []), b = JSON.stringify(map[id] || []);
+      if (a !== b) { box._react = map[id] || []; paintReacts(box); }
+    });
+  }
+  // ── 지금 접속 중 ──
+  var onlineEl = $('.ybc-online');
+  function paintOnline(o) {
+    if (!o || !S || !S.presence && room !== LOCAL) { onlineEl.hidden = true; return; }
+    onlineEl.hidden = false;
+    onlineEl.textContent = '🟢 지금 ' + o.total + '명';
+    onlineEl.title = (o.servers || []).map(function (x) {
+      return x.server + ' ' + x.n + '명' + (x.who && x.who.length ? ': ' + x.who.join(', ') : '');
+    }).join('\n');
+  }
   // ── 글 ──
   function draw(m) {
     if (listEl.querySelector('[data-id="' + m.id + '"]')) return;
@@ -233,9 +362,25 @@
         meta.appendChild(block);
       }
     }
+    if (S && S.can_write) {
+      var rb = el('button', '', '답장'); rb.type = 'button'; rb.title = '이 글에 답장';
+      rb.onclick = function () { setReply(m); };
+      meta.appendChild(rb);
+    }
+    if (S && S.can_write) {
+      var eb = el('button', 'ybc-react-add', '😊'); eb.type = 'button'; eb.title = '공감';
+      eb.onclick = function (e) { e.stopPropagation(); openPicker(box, eb); };
+      meta.appendChild(eb);
+    }
     body.appendChild(meta);
+    if (m.reply) body.appendChild(quoteEl(m.reply));
     if (m.img) body.appendChild(picEl(m.img));
-    if (m.text || !m.img) body.appendChild(el('div', 'ybc-text', m.text));
+    if (m.text || !m.img) body.appendChild(richText(m.text));
+    if (S && S.nick && !me && m.text && m.text.indexOf('@' + S.nick) >= 0) box.classList.add('mention');
+    var url = S && S.link_preview && firstUrl(m.text);
+    if (url) body.appendChild(previewEl(url));
+    var rx = el('div', 'ybc-reacts'); box._rx = rx; box._react = m.react || [];
+    body.appendChild(rx); paintReacts(box);
     box.appendChild(body);
     var after = null;   // id 순서대로 (늦게 받은 남의 글이 내 글보다 앞일 수 있다)
     listEl.querySelectorAll('.ybc-msg').forEach(function (x) { if (!after && +x.dataset.id > m.id) after = x; });
@@ -305,6 +450,8 @@
       else if (noteEl.dataset.relay) { note(''); delete noteEl.dataset.relay; }   // 릴레이가 다시 되면 지운다
       prune(r.gone, r.cleared);
       show(r.messages);
+      applyReacts(r.reacts);
+      paintOnline(r.online);
       typingEl.hidden = !r.typing;
       typingEl.textContent = r.typing ? '📚 ' + r.typing + '가 답을 쓰는 중' : '';
       markSeen();
@@ -312,7 +459,7 @@
       .finally(function () { busy = false; if (root.isConnected) timer = setTimeout(poll, (S && S.poll || 3) * 1000); });
   }
   function pick(r) {
-    room = r; last = 0; gen++;
+    room = r; last = 0; gen++; setReply(null);
     roomsEl.querySelectorAll('.ybc-room').forEach(function (b) { b.classList.toggle('on', b.dataset.room === r); });
     var bot = r === LOCAL && S && S.bot_ready && S.can_write;
     botBtn.hidden = !bot; typingEl.hidden = true;
@@ -325,9 +472,9 @@
     if ((!text && !attach) || sendBtn.disabled) return;
     if (!S.nick) { note('먼저 대화명을 정해 주세요.'); openEditor(false); return; }
     sendBtn.disabled = true;
-    call('send', { room: room, text: text, image: attach }).then(function (r) {
+    call('send', { room: room, text: text, image: attach, reply: replyTo ? replyTo.id : 0 }).then(function (r) {
       if (!r.ok) { note(r.error); return; }
-      note(''); input.value = ''; setAttach('');
+      note(''); input.value = ''; setAttach(''); setReply(null);
       if (r.message) show([r.message], true);
     }).catch(function (e) { note('보내지 못했습니다: ' + e.message); })
       .finally(function () { sendBtn.disabled = !(S && S.can_write); input.focus(); });
@@ -494,6 +641,23 @@
     var b = el('button', '', '내 프로필'); b.type = 'button';
     b.onclick = function () { openEditor(true); };
     infoEl.appendChild(b);
+    if ('Notification' in window) {
+      var nb = el('button', 'ybc-bell'); nb.type = 'button';
+      var paint = function () {
+        var on = window.__ybcWatch && window.__ybcWatch.notifyOn();
+        nb.textContent = on ? '🔔 알림 켜짐' : '🔕 알림';
+        nb.title = on ? '다른 탭·창에 있을 때 새 글·나를 부른 글을 알려 줍니다 (누르면 끔)' : '브라우저 알림 켜기';
+      };
+      nb.onclick = function () {
+        if (!window.__ybcWatch) return;
+        window.__ybcWatch.setNotify(!window.__ybcWatch.notifyOn()).then(function (ok) {
+          if (!ok && Notification.permission === 'denied') note('브라우저에서 이 사이트 알림이 막혀 있습니다. 주소창 왼쪽 자물쇠에서 알림을 허용해 주세요.');
+          paint();
+        });
+      };
+      paint(); setTimeout(paint, 1500);
+      infoEl.appendChild(nb);
+    }
   }
   function edPaint() {
     paintAv(edAv, edNick.value || S.me, draft.avatar); paintBanner(edBn, draft.banner);

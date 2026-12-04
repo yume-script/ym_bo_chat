@@ -134,7 +134,8 @@ def test_background_poll_only_watched_rooms(relay):
     hub.list("전체", background=False)    # 누가 봄 → 처음 한 번 바로 받기
     n = len(relay.calls)
     assert hub.poll_once() == 1          # 보는 방만
-    assert len(relay.calls) == n + 1 and relay.calls[-1][2]["filter_value"] == "전체"
+    got = [c[2].get("filter_value") for c in relay.calls[n:]]
+    assert got.count("전체") == 1 and "만화" not in got and set(got) <= {"전체", "@react", "@presence"}   # 보는 방 + 공감·접속
     now[0] += 200                         # 아무도 안 본 지 오래 → 쉰다
     assert hub.poll_once() == 0
     relay.status = "pending"              # 실패하면 잠시 쉰다
@@ -344,7 +345,7 @@ def test_clear_room(relay):
     fakecore.act(p, "send", {"room": "전체", "text": "내 글2"})
     r = fakecore.act(p, "clear", {"room": "전체", "delete_own": True})
     assert r["deleted"] == 2
-    assert sorted(x["text"] for x in relay.rows if x["room"] != "@profile") == ["남의 글", "다른 방", "청소 뒤"]
+    assert sorted(x["text"] for x in relay.rows if x["room"] not in ("@profile", "@presence")) == ["남의 글", "다른 방", "청소 뒤"]
     assert any(x["room"] == "@profile" for x in relay.rows)
     # 관리자만
     fakecore.SESSION.update(username="kim", role="user")
@@ -553,3 +554,127 @@ def test_doumi_typing_and_errors(relay):
         assert "책벌레" in llm.bodies[0]["messages"][0]["content"]   # 기본 성격 속 이름도 바뀜
     finally:
         llm.stop()
+
+
+# ── 답장·공감·접속 중·링크·부르기 알림 ──
+def test_reply_in_relay_and_local(relay):
+    p, _ = make(relay)
+    a = fakecore.act(p, "send", {"room": "전체", "text": "원래 글"})["message"]
+    b = fakecore.act(p, "send", {"room": "전체", "text": "답이에요 [[re:999]]", "reply": a["id"]})["message"]
+    assert b["re"] == a["id"] and b["text"] == "답이에요" and b["reply"]["text"] == "원래 글" and b["reply"]["nick"] == "관리자"
+    row = next(x for x in relay.rows if x["id"] == b["id"])
+    assert row["text"] == "[[re:%d]] 답이에요" % a["id"]   # 손으로 쓴 표시는 빼고 하나만
+    lst = fakecore.act(p, "list", {"room": "전체"})["messages"]
+    assert lst[1]["reply"]["id"] == a["id"]
+    c = fakecore.act(p, "send", {"room": "전체", "text": "없는 글에", "reply": 12345})["message"]
+    assert c["reply"] == {"id": 12345, "missing": True}
+    pic = fakecore.act(p, "send", {"room": "전체", "text": "", "image": PIC, "reply": a["id"]})["message"]
+    assert pic["img"] and pic["re"] == a["id"]
+    # 🏠 방
+    x = fakecore.act(p, "send", {"room": "@local", "text": "여기 글"})["message"]
+    y = fakecore.act(p, "send", {"room": "@local", "text": "답", "reply": x["id"]})["message"]
+    assert y["reply"]["text"] == "여기 글"
+    assert fakecore.act(p, "list", {"room": "@local"})["messages"][1]["reply"]["id"] == x["id"]
+
+
+def test_reactions_relay_and_local(relay):
+    p, _ = make(relay)
+    m = fakecore.act(p, "send", {"room": "전체", "text": "공감해 주세요"})["message"]
+    r = fakecore.act(p, "react", {"room": "전체", "id": m["id"], "emojis": ["👍", "❤️", "💩"]})
+    assert [(x["e"], x["n"], x["me"]) for x in r["react"]] == [("👍", 1, True), ("❤️", 1, True)]
+    rows = [x for x in relay.rows if x["room"] == "@react"]
+    assert len(rows) == 1 and rows[0]["nick"] == "%d|관리자@테스트서버" % m["id"] and rows[0]["text"] == "👍❤️"
+    # 바꾸면 지우고 새로 쓴다 (다른 서버가 새 글로 받게)
+    old = rows[0]["id"]
+    fakecore.act(p, "react", {"room": "전체", "id": m["id"], "emojis": ["😂"]})
+    rows = [x for x in relay.rows if x["room"] == "@react"]
+    assert len(rows) == 1 and rows[0]["id"] > old and rows[0]["text"] == "😂"
+    # 다른 서버 사람 공감
+    relay.users["o"] = "t"
+    relay.add("o", {"room": "@react", "nick": "%d|철수@b.net" % m["id"], "text": "😂", "server": "b.net"})
+    p.hub().fetch_reacts()
+    lst = fakecore.act(p, "list", {"room": "전체"})
+    got = lst["messages"][0]["react"]
+    assert got == [{"e": "😂", "n": 2, "me": True, "who": ["관리자@테스트서버", "철수@b.net"]}]
+    assert lst["reacts"][str(m["id"])] == got
+    # 모두 끄기
+    assert fakecore.act(p, "react", {"room": "전체", "id": m["id"], "emojis": []})["react"][0]["n"] == 1
+    assert not [x for x in relay.rows if x["room"] == "@react" and x["user_id"] != "o"]
+    # 🏠 방
+    x = fakecore.act(p, "send", {"room": "@local", "text": "여기"})["message"]
+    assert fakecore.act(p, "react", {"room": "@local", "id": x["id"], "emojis": ["📖"]})["react"][0]["me"]
+    fakecore.SESSION.update(username="kim", role="user")
+    fakecore.act(p, "nick", {"nick": "김씨"})
+    fakecore.act(p, "react", {"room": "@local", "id": x["id"], "emojis": ["📖", "👍"]})
+    lm = fakecore.act(p, "list", {"room": "@local"})["messages"][0]["react"]
+    assert [(r["e"], r["n"], r["me"]) for r in lm] == [("👍", 1, True), ("📖", 2, True)] and lm[1]["who"] == ["관리자", "김씨"]
+    assert "찾지" in fakecore.act(p, "react", {"room": "@local", "id": 999, "emojis": ["👍"]})["error"]
+
+
+def test_presence(relay):
+    p, mod = make(relay)
+    hub = p.hub()
+    now = [5000.0]
+    hub.clock = lambda: now[0]
+    hub.start = lambda: None   # 백그라운드 스레드 없이 (알리는 때를 시험이 정한다)
+    fakecore.act(p, "list", {"room": "전체"})
+    fakecore.act(p, "unread", {})   # 홈 위젯만 본 사람은 접속 중이 아니다
+    fakecore.SESSION.update(username="kim", role="user")
+    fakecore.act(p, "nick", {"nick": "김씨"})
+    o = fakecore.act(p, "list", {"room": "전체"})["online"]
+    assert o["total"] == 2 and o["servers"][0] == {"server": "테스트서버", "n": 2, "who": ["관리자", "김씨"], "me": True}
+    # 릴레이에 알림 (바뀔 때, 2분에 한 번까지)
+    assert hub.publish_presence(hub.get_cfg())
+    rows = [x for x in relay.rows if x["room"] == "@presence"]
+    assert len(rows) == 1 and json.loads(rows[0]["text"])["n"] == 2
+    assert not hub.publish_presence(hub.get_cfg())   # 그대로면 안 알림
+    now[0] += 40                                      # 관리자는 떠남 (김씨만 다시 봄)
+    fakecore.act(p, "list", {"room": "전체"})
+    assert not hub.publish_presence(hub.get_cfg())   # 바뀌었지만 2분 안 됨
+    now[0] += 100
+    fakecore.act(p, "list", {"room": "전체"})
+    assert hub.publish_presence(hub.get_cfg())
+    rows = [x for x in relay.rows if x["room"] == "@presence"]
+    assert len(rows) == 1 and json.loads(rows[0]["text"])["who"] == ["김씨"]   # 한 줄을 고쳐 쓴다
+    # 다른 서버
+    relay.users["o"] = "t"
+    relay.add("o", {"room": "@presence", "nick": "o", "server": "b.net", "text": json.dumps({"n": 3, "who": ["가", "나", "다"], "t": time.time()})})
+    relay.add("o", {"room": "@presence", "nick": "o2", "server": "old.net", "text": json.dumps({"n": 5, "who": [], "t": time.time() - 3600})})
+    hub.fetch_presence()
+    o = fakecore.act(p, "list", {"room": "전체"})["online"]
+    assert o["total"] == 4 and [x["server"] for x in o["servers"]] == ["테스트서버", "b.net"]   # 오래된 알림은 뺌
+    assert fakecore.act(p, "list", {"room": "@local"})["online"]["total"] == 1   # 🏠 방은 이 서버만
+    # 끄면 알리지도 보이지도 않음
+    fakecore.PLUGIN_CONFIG["ym_bo_chat"]["PRESENCE"] = False
+    now[0] += 1000
+    assert not hub.publish_presence(hub.get_cfg())
+    assert fakecore.act(p, "list", {"room": "전체"})["online"]["total"] == 1
+
+
+def test_mention_in_unread(relay):
+    p, _ = make(relay)
+    relay.users["o"] = "t"
+    fakecore.act(p, "unread", {})
+    relay.add("o", {"room": "전체", "nick": "철수", "text": "@관리자 이거 보세요", "server": "b.net"})
+    p.hub().fetch("전체")
+    u = fakecore.act(p, "unread", {"seen": {"전체": 0}})
+    assert u["nick"] == "관리자" and u["preview"][-1]["mention"] and not u["preview"][-1]["own"]
+
+
+def test_link_preview_guard_and_parse(relay, monkeypatch):
+    import importlib
+    lp = importlib.import_module("plugins.metadata.%s.linkprev" % os.path.basename(ROOT))
+    for bad in ("http://127.0.0.1/", "http://localhost:5000/", "http://10.0.0.5/", "http://169.254.169.254/latest",
+                "file:///etc/passwd", "ftp://x.org/", "http://user:pw@example.com/", "http://example.com:22/"):
+        with pytest.raises(lp.Blocked):
+            lp.check_url(bad)
+    assert lp.preview("http://127.0.0.1:%d/" % relay.port if hasattr(relay, "port") else "http://127.0.0.1/") is None
+    page = ('<html><head><meta charset="utf-8"><title>예비 제목</title><meta property="og:title" content="어린 왕자 &amp; 친구들">'
+            '<meta name="description" content="별에서 온 이야기"><meta property="og:site_name" content="책방"></head></html>')
+    assert lp.parse(page, "https://x.example/b") == {"url": "https://x.example/b", "title": "어린 왕자 & 친구들", "desc": "별에서 온 이야기", "site": "책방"}
+    assert lp.parse("<title> 그냥\n 제목 </title>", "https://x.example/")["site"] == "x.example"
+    # 끄면 안 읽는다
+    p, _ = make(relay, LINK_PREVIEW=False)
+    assert fakecore.act(p, "preview", {"url": "https://example.com/"})["preview"] is None
+    st = fakecore.act(p, "state")
+    assert st["emojis"][0] == "👍" and st["link_preview"] is False and st["presence"] is True

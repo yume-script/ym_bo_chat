@@ -5,7 +5,32 @@
 (function () {
   if (window.__ybcWatch) { window.__ybcWatch.refresh(); return; }
   var EVERY = 15000, key = '', pending = {}, count = 0, last = null, timer = null, busy = false;
-  var listeners = [];
+  var listeners = [], told = null;   // told: 방마다 알림을 띄운 마지막 글 번호
+  function nkey() { return 'ybc_notify:' + location.host + ':' + (key.split(':').pop() || ''); }
+  function notifyOn() {
+    try { return 'Notification' in window && Notification.permission === 'granted' && localStorage.getItem(nkey()) === '1'; } catch (e) { return false; }
+  }
+  function chatVisible() {   // 채팅 탭을 보고 있나
+    var c = document.querySelector('.ybc');
+    return !document.hidden && !!c && c.isConnected && c.offsetParent !== null;
+  }
+  function notify(r) {
+    var latest = r.latest || {};
+    if (!told) { told = {}; Object.keys(latest).forEach(function (k) { told[k] = latest[k]; }); return; }   // 처음: 지난 글은 알리지 않음
+    var fresh = (r.preview || []).filter(function (m) { return !m.own && m.id > (told[m.room] || 0); });
+    Object.keys(latest).forEach(function (k) { told[k] = Math.max(told[k] || 0, latest[k]); });
+    if (!fresh.length || !notifyOn() || chatVisible()) return;
+    var call = fresh.filter(function (m) { return m.mention; })[0], m = call || fresh[fresh.length - 1];
+    var title = call ? '📣 ' + m.nick + '님이 불렀어요' : 'BO 채팅 · ' + (m.room_title || m.room) + (fresh.length > 1 ? ' (새 글 ' + fresh.length + '개)' : '');
+    try {
+      var n = new Notification(title, { body: m.nick + (m.bot ? '' : '@' + m.server) + ': ' + m.text, tag: 'ybc-' + location.host, renotify: true });
+      n.onclick = function () {
+        window.focus();
+        if (typeof window.selectCategory === 'function') window.selectCategory('plugin_' + pluginId);
+        n.close();
+      };
+    } catch (e) { /* 알림을 못 띄우는 브라우저 */ }
+  }
   function call(action, ctx) {
     return fetch('/api/media/context-menu/book/plugins/action', {
       method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
@@ -38,7 +63,7 @@
   function tick() {
     clearTimeout(timer);
     timer = setTimeout(tick, EVERY);
-    if (document.hidden || busy) return;
+    if (busy || (document.hidden && !notifyOn())) return;   // 알림을 켰으면 안 보여도 확인
     busy = true;
     var first = !key;
     call('unread', { seen: key ? getSeen() : {} }).then(function (r) {
@@ -58,6 +83,7 @@
       Object.keys(r.rooms || {}).forEach(function (room) { if ((seen[room] || 0) < (latest[room] || 0)) count += r.rooms[room]; });
       paint();
       emit();
+      notify(r);
     }).catch(function () {}).finally(function () { busy = false; });
   }
   new MutationObserver(function () { if (count && Array.prototype.some.call(items(), function (li) { return !li.querySelector('.ybc-badge'); })) paint(); })
@@ -79,6 +105,13 @@
       }
     },
     refresh: function () { tick(); },
+    notifyOn: notifyOn,
+    setNotify: function (on) {   // 브라우저 알림 켜기/끄기 (켤 때 허락을 묻는다)
+      function save(v) { try { localStorage.setItem(nkey(), v ? '1' : '0'); } catch (e) { /* 무시 */ } return v; }
+      if (!on || !('Notification' in window)) { save(false); return Promise.resolve(false); }
+      if (Notification.permission === 'granted') return Promise.resolve(save(true));
+      return Promise.resolve(Notification.requestPermission()).then(function (p) { return save(p === 'granted' && Notification.permission === 'granted'); });
+    },
     onChange: function (f) { listeners.push(f); }
   };
   tick();
