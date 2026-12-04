@@ -10,7 +10,7 @@ import json
 import logging
 import os
 
-from flask import session
+from flask import request, session
 
 from plugins.metadata.base import BaseMetadataProvider
 
@@ -34,8 +34,8 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
     is_searchable = False
     config_schema = [
         {"key": "CHAT_ENABLED", "label": "채팅 켜기", "type": "checkbox", "default": True},
-        {"key": "SERVER_NAME", "label": "이 서버 이름 (글 옆에 보임)", "type": "text", "default": "BookOasis", "required": True,
-         "description": "다른 서버 사람들에게 '닉네임 @ 서버 이름'으로 보입니다."},
+        {"key": "SERVER_NAME", "label": "이 서버 이름 (비우면 접속 주소)", "type": "text", "default": "",
+         "description": "다른 서버 사람들에게 '대화명@서버 이름'으로 보입니다. 비워 두면 사람들이 접속한 주소(예: books.zeeps.net)를 씁니다."},
         {"key": "ROOMS", "label": "채팅방 (쉼표로 구분, 최대 8개)", "type": "text", "default": "전체",
          "description": "방 이름이 같은 다른 서버와 같은 방이 됩니다. 예: 전체, 만화, 소설"},
         {"key": "WRITE_ROLE", "label": "글 쓰기", "type": "select", "default": "all",
@@ -77,25 +77,56 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         admin = session.get("role") == "admin"
         if not user:
             return {"success": False, "error": "로그인이 필요합니다."}
+        try:   # 서버 이름(설정이 비었을 때) = 사람들이 접속한 주소
+            bochat.remember_host(request.headers.get("X-Forwarded-Host") or request.host)
+        except Exception:  # noqa: BLE001 - 요청 밖이거나 주소를 몰라도 채팅은 된다
+            pass
         try:
             # 코어는 success가 아니면 400으로 돌려주므로, 안쪽 결과는 r에 싸서 언제나 success로 보낸다
             return {"success": True, "r": self._handle(action_id, ctx, user, admin)}
         except bochat.RelayError as e:
             return {"success": True, "r": {"ok": False, "error": str(e)}}
 
+    def _save_profile(self, hub, user, ctx):
+        old = bochat.get_nick(user)
+        nick = bochat.set_nick(user, ctx.get("nick")) if ctx.get("nick") is not None or not old else old
+        p = bochat.set_profile(user, bio=ctx.get("bio"), avatar=ctx.get("avatar"), banner=ctx.get("banner"))
+        warn = ""
+        if self._cfg().enabled:
+            try:   # 다른 서버도 보게 릴레이에 올린다 (실패해도 이 서버에는 저장됨)
+                hub.publish_profile(user, old_nick=old)
+            except bochat.RelayError as e:
+                warn = "이 서버에는 저장했지만 다른 서버에 알리지 못했습니다: %s" % e
+        return {"ok": True, "nick": nick, "bio": p.get("bio", ""), "avatar": p.get("avatar", ""),
+                "banner": p.get("banner", ""), "warning": warn}
+
     def _handle(self, action_id, ctx, user, admin):
         cfg = self._cfg()
         hub = self.hub()
         if action_id == "state":
             return {"ok": True, "enabled": cfg.enabled, "rooms": cfg.rooms, "admin": admin, "me": user,
-                    "server": cfg.text("SERVER_NAME"), "can_write": cfg.enabled and (cfg.text("WRITE_ROLE") != "admin" or admin),
+                    "nick": bochat.get_nick(user), "avatar": bochat.get_profile(user).get("avatar", ""), "server": bochat.server_name(cfg), "can_write": cfg.enabled and (cfg.text("WRITE_ROLE") != "admin" or admin),
                     "max_len": cfg.num("MAX_LEN", 10, 1000), "poll": max(2, cfg.num("POLL_SEC", 2, 60) - 1), "version": _version()}
+        if action_id in ("nick", "profile_save"):   # 내 대화명·프로필 저장 (그림은 화면이 줄여서 data: 주소로)
+            return self._save_profile(hub, user, ctx)
+        if action_id == "me":   # 내 프로필 (고치기 화면)
+            p = bochat.get_profile(user)
+            return {"ok": True, "nick": bochat.get_nick(user), "avatar": bochat.get_profile(user).get("avatar", ""), "server": bochat.server_name(cfg), "bio": p.get("bio", ""),
+                    "avatar": p.get("avatar", ""), "banner": p.get("banner", ""), "bio_max": bochat.BIO_MAX}
         if not cfg.enabled:
             return {"ok": False, "error": "관리자가 채팅을 꺼 두었습니다."}
         if action_id == "list":
             out = hub.list(str(ctx.get("room") or ""), ctx.get("after") or 0)
             out["ok"] = True
             return out
+        if action_id == "profiles":   # 글쓴이들의 작은 프로필 (사진·소개), 한 번에 6명까지
+            out = {}
+            for who in (ctx.get("who") or [])[:6]:
+                if isinstance(who, (list, tuple)) and len(who) == 2:
+                    out["%s@%s" % (who[0], who[1])] = hub.profile(who[0], who[1])
+            return {"ok": True, "profiles": out}
+        if action_id == "profile":   # 프로필 카드 (배경 그림 포함)
+            return {"ok": True, "profile": hub.profile(ctx.get("nick"), ctx.get("server"), full=True)}
         if action_id == "send":
             msg = hub.send(str(ctx.get("room") or ""), ctx.get("text"), user, admin)
             return {"ok": True, "message": msg}

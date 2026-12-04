@@ -32,7 +32,7 @@ def test_send_and_list_roundtrip(relay):
     assert first["ok"] and first["messages"] == [] and first["error"] == ""
     sent = fakecore.act(p, "send", {"room": "전체", "text": "  안녕하세요\x00 "})
     assert sent["ok"] and sent["message"]["text"] == "안녕하세요" and sent["message"]["mine"]
-    assert sent["message"]["nick"] == "admin" and sent["message"]["server"] == "테스트서버"
+    assert sent["message"]["nick"] == "관리자" and sent["message"]["server"] == "테스트서버"
     # 다른 서버가 쓴 글
     relay.users["other"] = "tok"
     relay.add("other", {"room": "전체", "nick": "철수", "text": "반가워요", "server": "남의서버"})
@@ -170,3 +170,92 @@ def test_failed_send_does_not_count(relay):
     assert "승인" in fakecore.act(p, "send", {"room": "전체", "text": "x"})["error"]
     relay.status = "approved"
     assert fakecore.act(p, "send", {"room": "전체", "text": "x"})["ok"]
+
+
+def test_nick_and_server_name(relay):
+    p, mod = fakecore.setup(relay.url, nick="", SERVER_NAME="")
+    st = fakecore.act(p, "state")
+    assert st["nick"] == "" and st["server"] == "books.example.net"   # 접속 주소 (포트 빼고)
+    assert "대화명" in fakecore.act(p, "send", {"room": "전체", "text": "x"})["error"]
+    assert "2~20" in fakecore.act(p, "nick", {"nick": "a"})["error"]
+    assert "@" in fakecore.act(p, "nick", {"nick": "me@evil"})["error"]
+    assert fakecore.act(p, "nick", {"nick": "  유메  미루 "})["nick"] == "유메 미루"
+    m = fakecore.act(p, "send", {"room": "전체", "text": "안녕"})["message"]
+    assert m["nick"] == "유메 미루" and m["server"] == "books.example.net"
+    # 같은 서버의 다른 사람은 같은 대화명을 못 쓴다 (대소문자 무시)
+    fakecore.SESSION.update(username="kim", role="user")
+    assert "이미" in fakecore.act(p, "nick", {"nick": "유메 미루"})["error"]
+    assert fakecore.act(p, "nick", {"nick": "김씨"})["ok"]
+    assert fakecore.act(p, "state")["nick"] == "김씨"
+    # 프록시 뒤: X-Forwarded-Host가 먼저 / IP는 이름으로 안 씀 / 설정값이 있으면 그것, 옛 기본값 BookOasis는 빈 것으로
+    fakecore.REQUEST.headers = {"X-Forwarded-Host": "books.zeeps.net"}
+    assert fakecore.act(p, "state")["server"] == "books.zeeps.net"
+    fakecore.REQUEST.headers = {"X-Forwarded-Host": "192.168.0.5:5000"}
+    assert fakecore.act(p, "state")["server"] == "books.zeeps.net"
+    fakecore.PLUGIN_CONFIG["ym_bo_chat"]["SERVER_NAME"] = "BookOasis"
+    assert fakecore.act(p, "state")["server"] == "books.zeeps.net"
+    fakecore.PLUGIN_CONFIG["ym_bo_chat"]["SERVER_NAME"] = "우리집 서재"
+    assert fakecore.act(p, "state")["server"] == "우리집 서재"
+
+
+AV = "data:image/jpeg;base64," + "A" * 400
+BN = "data:image/png;base64," + "B" * 4000
+
+
+def test_profile_publish_and_read_from_other_server(relay):
+    p, mod = fakecore.setup(relay.url, nick="", SERVER_NAME="books.zeeps.net")
+    r = fakecore.act(p, "profile_save", {"nick": "유메미루", "bio": "책 좋아해요", "avatar": AV, "banner": BN})
+    assert r["ok"] and r["warning"] == "" and r["nick"] == "유메미루" and r["avatar"] == AV
+    me = fakecore.act(p, "me")
+    assert me["bio"] == "책 좋아해요" and me["banner"] == BN and me["server"] == "books.zeeps.net"
+    assert fakecore.act(p, "state")["avatar"] == AV
+    # 릴레이에는 room '@profile' 글 하나 (다시 저장해도 하나)
+    fakecore.act(p, "profile_save", {"nick": "유메미루", "bio": "고침"})
+    profs = [x for x in relay.rows if x["room"] == "@profile"]
+    assert len(profs) == 1 and json.loads(profs[0]["text"])["bio"] == "고침" and json.loads(profs[0]["text"])["avatar"] == AV
+    # 프로필 글은 채팅방에 안 나온다, '@'로 시작하는 방 이름은 못 만든다
+    assert fakecore.act(p, "list", {"room": "전체"})["messages"] == []
+    fakecore.PLUGIN_CONFIG["ym_bo_chat"]["ROOMS"] = "@profile"
+    assert fakecore.act(p, "state")["rooms"] == ["profile"]
+    fakecore.PLUGIN_CONFIG["ym_bo_chat"]["ROOMS"] = "전체"
+    # 다른 서버(B)에서 본다: 작은 프로필은 배경 없이, 카드는 배경까지
+    pb, modb = fakecore.setup(relay.url, nick="비서버", SERVER_NAME="b.example.org")
+    small = fakecore.act(pb, "profiles", {"who": [["유메미루", "books.zeeps.net"], ["없는사람", "x.net"]]})["profiles"]
+    assert small["유메미루@books.zeeps.net"]["avatar"] == AV and "banner" not in small["유메미루@books.zeeps.net"]
+    assert small["없는사람@x.net"] is None
+    card = fakecore.act(pb, "profile", {"nick": "유메미루", "server": "books.zeeps.net"})["profile"]
+    assert card["bio"] == "고침" and card["banner"] == BN
+    n = len(relay.calls)
+    fakecore.act(pb, "profiles", {"who": [["유메미루", "books.zeeps.net"]]})
+    assert len(relay.calls) == n   # 10분 동안 기억
+    # 차단한 서버의 프로필은 안 보인다
+    src = card["src"]
+    fakecore.act(pb, "block", {"src": src})
+    assert fakecore.act(pb, "profile", {"nick": "유메미루", "server": "books.zeeps.net"})["profile"] is None
+
+
+def test_profile_nick_change_removes_old_and_rejects_bad_images(relay):
+    p, mod = fakecore.setup(relay.url, nick="", SERVER_NAME="a.net")
+    fakecore.act(p, "profile_save", {"nick": "옛이름", "avatar": AV})
+    fakecore.act(p, "profile_save", {"nick": "새이름"})
+    names = [x["nick"] for x in relay.rows if x["room"] == "@profile"]
+    assert names == ["새이름"]
+    assert fakecore.act(p, "me")["avatar"] == AV   # 사진은 그대로
+    for bad in ("data:image/svg+xml;base64,PHN2Zz4=", "https://evil/x.png", "data:image/png;base64,<script>",
+                "data:image/jpeg;base64," + "A" * 60000):
+        assert "그림" in fakecore.act(p, "profile_save", {"avatar": bad})["error"]
+    assert "150자" in fakecore.act(p, "profile_save", {"bio": "가" * 151})["error"]
+    assert fakecore.act(p, "profile_save", {"avatar": ""})["avatar"] == ""   # 지우기
+    # 다른 서버가 릴레이에 이상한 그림을 넣어도 걸러진다
+    relay.users["evil"] = "t"
+    relay.add("evil", {"room": "@profile", "nick": "나쁜", "server": "evil.net",
+                       "text": json.dumps({"avatar": "javascript:alert(1)", "banner": "data:image/svg+xml;base64,AA", "bio": "x"})})
+    card = fakecore.act(p, "profile", {"nick": "나쁜", "server": "evil.net"})["profile"]
+    assert card["avatar"] == "" and card["banner"] == "" and card["bio"] == "x"
+
+
+def test_profile_saved_locally_when_relay_down(relay):
+    p, _ = fakecore.setup("http://127.0.0.1:9", nick="")
+    r = fakecore.act(p, "profile_save", {"nick": "혼자", "bio": "hi"})
+    assert r["ok"] and "다른 서버에 알리지 못했" in r["warning"]
+    assert fakecore.act(p, "me")["bio"] == "hi"
