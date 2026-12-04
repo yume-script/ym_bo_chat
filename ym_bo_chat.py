@@ -84,9 +84,9 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         {"key": "RELAY_SECRET_TOKEN", "label": "이 서버의 릴레이 비밀 토큰 (비우면 자동)", "type": "password", "default": ""},
     ]
     category_tab = {"title": "채팅", "icon": "fa-solid fa-comments", "order": 70, "sessions": "all"}
-    # 홈 위젯: 새 글 수·미리 보기 + 왼쪽 메뉴 '채팅'에 새 글 배지를 다는 감시를 켠다 (다른 메뉴로 옮겨도 계속)
-    home_widget = {"title": "BO 채팅", "subtitle": "다른 서버 사람들과의 채팅 새 글", "icon": "fa-solid fa-comments",
-                   "order": 96, "limit": 1, "sessions": "all", "layout": "grid", "size": 1}
+    # 홈 위젯: 작은 채팅창 (🏠 방·전체, 독서도우미 부르기) + 왼쪽 메뉴 '채팅'에 새 글 배지를 다는 감시를 켠다
+    home_widget = {"title": "BO 채팅", "subtitle": "홈에서 바로 대화 (🏠 방에서 독서도우미 부르기)", "icon": "fa-solid fa-comments",
+                   "order": 96, "limit": 1, "sessions": "all", "layout": "grid", "size": 2}
 
     def get_dashboard_data(self, db_type, limit=10):
         return {"success": True, "items": [{"widget_type": "ym_bo_chat"}]}
@@ -227,6 +227,8 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
             cards = ctx.get("cards") if isinstance(ctx.get("cards"), list) else []
             gw, who = self._gw(), self._who()
             return {"ok": True, "found": [bookcard.find(gw, c, *who) for c in cards[:10]]}
+        if action_id == "older":   # 이전 글 보기
+            return dict(hub.older(str(ctx.get("room") or ""), ctx.get("before") or 0, user), ok=True)
         if action_id == "react":   # 공감 (이 글에 내가 고른 것 전부)
             em = ctx.get("emojis") if isinstance(ctx.get("emojis"), list) else []
             return {"ok": True, "id": int(ctx.get("id") or 0),

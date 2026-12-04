@@ -157,6 +157,12 @@ class LocalRoom:
                     "cleared": d.get("cleared", 0), "typing": self.typing,
                     "reacts": {str(m["id"]): self._react(m, user) for m in live[-100:]}}
 
+    def older(self, before, user):
+        with self.lock:
+            d = self._load()
+            old = [m for m in d["msgs"] if m["id"] > d.get("cleared", 0) and (not before or m["id"] < before)]
+            return {"room": LOCAL, "messages": [self._full(m, user, d["msgs"]) for m in old[-50:]], "more": len(old) > 50}
+
     def react(self, mid, user, nick, emojis):
         with self.lock:
             d = self._load()

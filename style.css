@@ -171,3 +171,7 @@
   border-radius: 999px; padding: 1px 10px; cursor: pointer; font-size: 0.75rem; text-decoration: none; }
 .ybc-card-foot .have { color: #4caf50; font-weight: 600; }
 .ybc-card-foot .nohave { opacity: 0.75; }
+.ybc-more { align-self: center; border: 1px solid rgba(var(--app-panel-border-rgb, 128,128,128), 0.35); background: transparent; color: inherit;
+  border-radius: 999px; padding: 3px 14px; font-size: 0.78rem; cursor: pointer; opacity: 0.8; flex: none; }
+.ybc-more:hover { opacity: 1; }
+.ybc-start { align-self: center; font-size: 0.75rem; opacity: 0.5; padding: 4px; flex: none; }
