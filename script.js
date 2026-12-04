@@ -591,8 +591,6 @@
       adminEl.textContent = '';
       adminEl.appendChild(el('b', '', '관리자 · 릴레이 '));
       adminEl.appendChild(document.createTextNode(r.ok && r.error === '' ? '연결됨' : '연결 안 됨'));
-      adminEl.appendChild(document.createTextNode('\n주소: ' + (r.relay_url || '') + '  plugin_id: ' + (r.plugin_id || '') + '  이 서버의 릴레이 사용자: '));
-      adminEl.appendChild(el('code', '', r.user_id || ''));
       if (r.error) {
         adminEl.appendChild(document.createTextNode('\n문제: ' + r.error +
           '\n처음이라면 (한 번만, 한 사람이): 릴레이에 POST /regi_user {developer_id} → developer_secret,\n' +
