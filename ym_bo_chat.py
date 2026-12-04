@@ -125,7 +125,7 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
             preview += msgs[-3:]
         preview = sorted(preview, key=lambda m: m["id"])[-3:]
         return {"ok": True, "enabled": True, "latest": latest, "count": count, "rooms": rooms, "me": user,
-                "preview": [{"id": m["id"], "nick": m["nick"], "server": m["server"], "text": m["text"][:80], "room": m["room"]} for m in preview]}
+                "preview": [{"id": m["id"], "nick": m["nick"], "server": m["server"], "text": (("📷 " + (m["text"] or "사진")) if m.get("img") else m["text"])[:80], "room": m["room"]} for m in preview]}
 
     def _handle(self, action_id, ctx, user, admin):
         cfg = self._cfg()
@@ -159,8 +159,10 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
             return {"ok": True, "profiles": out}
         if action_id == "profile":   # 프로필 카드 (배경 그림 포함)
             return {"ok": True, "profile": hub.profile(ctx.get("nick"), ctx.get("server"), full=True)}
+        if action_id == "image":   # 채팅 그림 (열쇠로)
+            return {"ok": True, "image": hub.image(ctx.get("key")) or ""}
         if action_id == "send":
-            msg = hub.send(str(ctx.get("room") or ""), ctx.get("text"), user, admin)
+            msg = hub.send(str(ctx.get("room") or ""), ctx.get("text"), user, admin, image=ctx.get("image"))
             return {"ok": True, "message": msg}
         if action_id == "delete":   # 글 지우기 (내 글 / 관리자는 이 서버 사람 글) - 릴레이에서 지워 모든 서버에서 사라짐
             room = hub.delete_message(ctx.get("id") or 0, user, admin)

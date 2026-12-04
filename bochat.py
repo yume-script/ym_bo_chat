@@ -11,6 +11,7 @@
 릴레이 쪽 준비 (한 번): /regi_user → /register 로 plugin_id(기본 ym_bo_chat)를 필드
 room·nick·text·server (모두 TEXT)로 등록하고, 릴레이 관리자가 /admin 에서 승인.
 """
+import collections
 import json
 import logging
 import os
@@ -52,6 +53,10 @@ PROFILE_TTL = 600
 BIO_MAX = 150
 AVATAR_MAX = 48 * 1024      # data: 주소 길이 (화면이 128px JPEG로 줄여 보낸다)
 BANNER_MAX = 160 * 1024     # 900x300 JPEG
+IMG_ROOM = "@img"
+IMAGE_MAX = 420 * 1024      # 채팅 그림 data: 주소 길이 (화면이 1280px JPEG로 줄여 보낸다)
+IMG_CACHE_MAX = 40 * 1024 * 1024
+_IMG_MARK = re.compile(r"\[\[img:(i[0-9a-f]{15})\]\]")
 _IMG_RE = re.compile(r"^data:image/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$")
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f​-‏‪-‮⁦-⁩]")
 
@@ -80,7 +85,7 @@ def _load(name, default):
 
 def _save(name, value):
     path = os.path.join(data_dir(), name)
-    tmp = path + ".tmp"
+    tmp = "%s.%s.tmp" % (path, secrets.token_hex(4))   # 여러 스레드가 함께 써도 안 부딪치게
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(value, f, ensure_ascii=False, indent=1)
     try:
@@ -119,15 +124,19 @@ class Settings(dict):
         return [w.strip().lower() for w in re.split(r"[,\n]+", str(self.get("BANNED_WORDS") or "")) if w.strip()]
 
 
+_ID_LOCK = threading.Lock()
+
+
 def identity(cfg):
     """이 서버의 릴레이 사용자 (설정에 넣었으면 그것, 아니면 처음 한 번 만들어 데이터 폴더에 둔다)"""
     uid, tok = cfg.text("RELAY_USER_ID"), cfg.text("RELAY_SECRET_TOKEN")
     if uid and tok:
         return uid, tok
-    saved = _load("identity.json", {})
-    if not (saved.get("user_id") and saved.get("secret_token")):
-        saved = {"user_id": "bo-" + secrets.token_hex(5), "secret_token": secrets.token_hex(16)}
-        _save("identity.json", saved)
+    with _ID_LOCK:   # 처음 두 요청이 함께 와도 하나만 만든다
+        saved = _load("identity.json", {})
+        if not (saved.get("user_id") and saved.get("secret_token")):
+            saved = {"user_id": "bo-" + secrets.token_hex(5), "secret_token": secrets.token_hex(16)}
+            _save("identity.json", saved)
     return uid or saved["user_id"], tok or saved["secret_token"]
 
 
@@ -147,8 +156,12 @@ class RelayError(Exception):
 def _friendly(status, msg):
     if status == 429:
         return "이 서버의 하루 쓰기 한도를 다 썼습니다 (릴레이 제한). 내일 다시 쓸 수 있어요."
+    if status == 403 and msg and "권한" in msg:   # 글 지우기: 남이 쓴 글
+        return "지울 권한이 없습니다 (그 글을 쓴 서버만 지울 수 있어요)."
     if status == 403:
         return "릴레이에서 아직 승인되지 않은 채팅입니다 (릴레이 관리자 승인 대기)."
+    if status == 404 and msg and "레코드" in msg:
+        return "이미 지워진 글입니다."
     if status == 404:
         return "릴레이에 채팅(plugin_id)이 등록되어 있지 않습니다. 설정의 안내대로 등록하세요."
     if status == 401:
@@ -214,8 +227,13 @@ def _msg(rec, me):
         rid = int(rec.get("id"))
     except (TypeError, ValueError):
         return None
+    text = clean_text(rec.get("text"), 1100)
+    found = _IMG_MARK.search(text)   # 그림 첨부: 글에는 '[[img:열쇠]]'만, 그림은 room '@img' 글에
+    img = found.group(1) if found else ""
+    if found:
+        text = _IMG_MARK.sub("", text).strip()
     return {"id": rid, "room": str(rec.get("room") or ""), "nick": clean_text(rec.get("nick"), 40) or "?",
-            "server": clean_text(rec.get("server"), 40), "text": clean_text(rec.get("text"), 1000),
+            "server": clean_text(rec.get("server"), 40), "text": text[:1000], "img": img,
             "at": str(rec.get("created_at") or ""), "src": str(rec.get("user_id") or ""), "mine": rec.get("user_id") == me}
 
 
@@ -230,6 +248,7 @@ class Hub:
         self.rooms = {}                   # 방 → {"msgs": [...], "seen": 시각, "at": 받은 시각, "error": ""}
         self.sent = {}                    # 사람 → [보낸 시각…]
         self.verified = None              # (주소, plugin_id, user_id) 확인됨
+        self.images = collections.OrderedDict()   # 그림 열쇠 → (data: 주소, 올린 릴레이 사용자)
         self.profiles = {}                # (대화명, 서버) → (받은 시각, 프로필|None)
         self.wake = threading.Event()
         self.thread = None
@@ -374,6 +393,8 @@ class Hub:
         except RelayError as e:
             if e.status not in (404,):   # 이미 지워졌으면 그대로 잊는다
                 raise
+        if m.get("img"):
+            self._delete_image(r, m["img"])
         with self.lock:
             self._forget(room, [mid])
         return room
@@ -395,6 +416,9 @@ class Hub:
                     try:
                         r.delete(x["id"])
                         deleted += 1
+                        found = _IMG_MARK.search(str(x.get("text") or ""))
+                        if found:
+                            self._delete_image(r, found.group(1))
                     except RelayError as e:
                         if e.status != 404:
                             raise
@@ -405,7 +429,7 @@ class Hub:
         set_cleared(room, top)
         return {"cleared": top, "deleted": deleted}
 
-    def send(self, room, text, user, admin):
+    def send(self, room, text, user, admin, image=None):
         cfg = self.get_cfg()
         if not cfg.enabled:
             raise RelayError("채팅이 꺼져 있습니다.")
@@ -416,9 +440,12 @@ class Hub:
         nick = get_nick(user)
         if not nick:
             raise RelayError("먼저 대화명을 정해 주세요.")
-        text = clean_text(text, 100000)
+        text = _IMG_MARK.sub("", clean_text(text, 100000)).strip()   # 손으로 쓴 표시는 뺀다
         limit = cfg.num("MAX_LEN", 10, 1000)
-        if not text:
+        image = str(image or "").strip()
+        if image and not clean_image(image, IMAGE_MAX):
+            raise RelayError("그림이 너무 크거나 쓸 수 없는 형식입니다 (PNG·JPEG·WebP·GIF, %dKB까지)." % (IMAGE_MAX // 1024))
+        if not text and not image:
             raise RelayError("내용을 적어 주세요.")
         if len(text) > limit:
             raise RelayError("%d자까지 쓸 수 있습니다." % limit)
@@ -433,9 +460,21 @@ class Hub:
                 raise RelayError("너무 빨리 쓰고 있어요. 잠시 뒤에 다시 써 주세요 (1분에 %d번)." % per)
             times.append(now)
             self.sent[user] = times
+        key = ""
         try:
             r = self.relay(cfg)
-            rec = r.add({"room": room, "nick": nick, "text": text, "server": server_name(cfg)})
+            body = text
+            if image:   # 그림 먼저 올리고, 글에는 열쇠만
+                key = "i" + secrets.token_hex(8)[:15]
+                r.add({"room": IMG_ROOM, "nick": key, "text": image, "server": server_name(cfg)})
+                body = ("[[img:%s]] %s" % (key, text)).strip()
+                self._img_put(key, image, r.user_id)
+            try:
+                rec = r.add({"room": room, "nick": nick, "text": body, "server": server_name(cfg)})
+            except RelayError:
+                if key:
+                    self._delete_image(r, key)
+                raise
         except RelayError:
             with self.lock:   # 릴레이가 못 받은 글은 1분 횟수에 세지 않는다
                 if now in self.sent.get(user, []):
@@ -443,6 +482,45 @@ class Hub:
             raise
         msgs = self.merge(room, [rec] if rec else [], r.user_id)
         return next((m for m in reversed(msgs) if rec and m["id"] == rec.get("id")), None)
+
+    # 채팅 그림 (room '@img' 글, 열쇠 = nick 칸). 받은 것은 메모리에 기억 (최대 40MB)
+    def _img_put(self, key, data, src):
+        with self.lock:
+            self.images.pop(key, None)
+            self.images[key] = (data, src)
+            total = sum(len(v[0]) for v in self.images.values())
+            while total > IMG_CACHE_MAX and len(self.images) > 1:
+                old = next(iter(self.images))
+                total -= len(self.images.pop(old)[0])
+
+    def image(self, key):
+        key = str(key or "")
+        if not re.match(r"^i[0-9a-f]{15}$", key):
+            return None
+        with self.lock:
+            hit = self.images.get(key)
+        if hit is None:
+            data, src = "", ""
+            for rec in self.relay(self.get_cfg()).find("nick", key, limit=5):
+                if rec.get("room") == IMG_ROOM:
+                    data, src = clean_image(rec.get("text"), IMAGE_MAX), str(rec.get("user_id") or "")
+                    break
+            if not data:
+                return None
+            self._img_put(key, data, src)
+            hit = (data, src)
+        return None if hit[1] in moderation()["blocked"] else hit[0]
+
+    def _delete_image(self, r, key):
+        """이 서버가 올린 그림 글을 지운다 (글을 지울 때 함께)"""
+        try:
+            for rec in r.find("nick", key, limit=5):
+                if rec.get("room") == IMG_ROOM and rec.get("user_id") == r.user_id:
+                    r.delete(rec["id"])
+        except RelayError:
+            pass
+        with self.lock:
+            self.images.pop(key, None)
 
     # 프로필 (릴레이에 room='@profile' 글 하나로, 대화명마다)
     def publish_profile(self, user, old_nick=""):

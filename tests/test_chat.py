@@ -344,3 +344,57 @@ def test_clear_room(relay):
     # 관리자만
     fakecore.SESSION.update(username="kim", role="user")
     assert "관리자만" in fakecore.act(p, "clear", {"room": "전체"})["error"]
+
+
+PIC = "data:image/jpeg;base64," + "C" * 3000
+
+
+def test_image_attach_roundtrip(relay):
+    pa, _ = make(relay)
+    cfg_a, dir_a = dict(fakecore.PLUGIN_CONFIG["ym_bo_chat"]), os.environ["YM_BO_CHAT_DATA_DIR"]
+    m = fakecore.act(pa, "send", {"room": "전체", "text": "사진이에요", "image": PIC})["message"]
+    assert m["img"].startswith("i") and len(m["img"]) == 16 and m["text"] == "사진이에요"
+    only = fakecore.act(pa, "send", {"room": "전체", "text": "", "image": PIC})["message"]
+    assert only["img"] and only["text"] == ""
+    # 릴레이: 그림은 room '@img' 따로, 글에는 표시만
+    imgs = [x for x in relay.rows if x["room"] == "@img"]
+    assert len(imgs) == 2 and imgs[0]["text"] == PIC
+    assert "[[img:%s]]" % m["img"] in next(x for x in relay.rows if x["id"] == m["id"])["text"]
+    # 다른 서버에서 보기 (목록에는 그림이 안 들어감, 따로 받음)
+    pb, _ = fakecore.setup(relay.url, nick="비서버", RELAY_USER_ID="sb", RELAY_SECRET_TOKEN="x")
+    lst = fakecore.act(pb, "list", {"room": "전체"})
+    assert [x["img"] for x in lst["messages"]] == [m["img"], only["img"]] and PIC not in json.dumps(lst)
+    assert fakecore.act(pb, "image", {"key": m["img"]})["image"] == PIC
+    finds = lambda: sum(1 for c in relay.calls if c[2].get("filter_field") == "nick")
+    n = finds()
+    fakecore.act(pb, "image", {"key": m["img"]})
+    assert finds() == n   # 기억
+    assert fakecore.act(pb, "image", {"key": "../etc"})["image"] == ""
+    assert fakecore.act(pb, "unread", {"after": 0})["preview"][-1]["text"].startswith("📷")
+    # 지우면 그림도 지움 (다시 A 서버로)
+    fakecore.PLUGIN_CONFIG["ym_bo_chat"] = cfg_a
+    os.environ["YM_BO_CHAT_DATA_DIR"] = dir_a
+    fakecore.SESSION.update(username="admin", role="admin")
+    r = fakecore.act(pa, "delete", {"id": m["id"]}); assert r["ok"], r
+    assert len([x for x in relay.rows if x["room"] == "@img"]) == 1
+    # 방청소(릴레이까지)도 그림을 지움
+    fakecore.act(pa, "clear", {"room": "전체", "delete_own": True})
+    assert not [x for x in relay.rows if x["room"] in ("@img", "전체")]
+
+
+def test_image_checks(relay):
+    p, _ = make(relay)
+    for bad in ("data:image/svg+xml;base64,PHN2Zz4=", "https://x/y.png", "data:image/jpeg;base64," + "A" * 500000):
+        assert "그림" in fakecore.act(p, "send", {"room": "전체", "text": "x", "image": bad})["error"]
+    assert not relay.rows
+    # 글에 손으로 넣은 표시는 지운다
+    m = fakecore.act(p, "send", {"room": "전체", "text": "[[img:i0123456789abcde]] 장난"})["message"]
+    assert m["img"] == "" and m["text"] == "장난"
+    # 글이 실패하면 그림도 지운다
+    relay.daily_limit = len(relay.rows) + 1   # 그림 하나만 들어가고 글은 막힘
+    assert "한도" in fakecore.act(p, "send", {"room": "전체", "text": "x", "image": PIC})["error"]
+    assert not [x for x in relay.rows if x["room"] == "@img"]
+    # 다른 서버가 이상한 그림을 넣어도 안 보낸다
+    relay.users["evil"] = "t"
+    relay.add("evil", {"room": "@img", "nick": "iaaaaaaaaaaaaaaa", "text": "javascript:alert(1)", "server": "e"})
+    assert fakecore.act(p, "image", {"key": "iaaaaaaaaaaaaaaa"})["image"] == ""
