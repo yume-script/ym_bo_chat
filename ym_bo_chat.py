@@ -68,7 +68,7 @@ def live2d_models():
         return out
     for m in names:
         meta = _live2d_json(m, "meta.json") if _ID_RE.match(m) else None
-        if meta and os.path.exists(os.path.join(LIVE2D_DIR, m, "model3.json")):
+        if meta and not meta.get("hidden") and os.path.exists(os.path.join(LIVE2D_DIR, m, "model3.json")):
             out.append((m, str(meta.get("name") or m)))
     order = ["hiyori", "akari", "haru", "mao", "rice", "mark", "hijiki", "wanko"]
     return sorted(out, key=lambda x: (order.index(x[0]) if x[0] in order else 99, x[0]))
@@ -97,8 +97,22 @@ def live2d_info(cfg):
         except OSError:
             return None
     ver = hashlib.md5(("%s|%s|%s" % (_version(), model, ",".join(sig))).encode("utf-8")).hexdigest()[:12]
-    return {"model": model, "ver": ver, "files": files, "model3": m3, "meta": meta,
+    return {"model": model, "ver": ver, "files": files, "model3": m3, "meta": meta, "libs": list(LIVE2D_LIBS),
             "credit": LIVE2D_CREDIT if meta.get("credit") == "live2d" else ""}
+
+
+LIVE2D_LIBS = ("live2dcubismcore.min.js", "pixi.min.js", "cubism4.min.js")   # 그리는 순서대로 (live2d/lib/)
+
+
+def live2d_lib(name):
+    """그리는 라이브러리 (플러그인에 내장, 화면이 CDN 대신 이것을 먼저 쓴다)"""
+    if name not in LIVE2D_LIBS:
+        return {"ok": False, "error": "없는 파일입니다."}
+    try:
+        with open(os.path.join(LIVE2D_DIR, "lib", name), encoding="utf-8") as f:
+            return {"ok": True, "js": f.read()}
+    except OSError:
+        return {"ok": False, "error": "라이브러리가 없습니다."}
 
 
 LIVE2D_CREDIT = "This content uses sample data owned and copyrighted by Live2D Inc."
@@ -305,6 +319,8 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
                     out[k] = f.read()
             out["live2d"] = live2d_info(cfg)
             return out
+        if action_id == "live2d_lib":   # 그리는 라이브러리 (Cubism Core·pixi.js·pixi-live2d-display)
+            return live2d_lib(ctx.get("name"))
         if action_id == "live2d_file":   # 📚 도우미 캐릭터 파일 (model.json에 적힌 것만)
             return live2d_file(ctx.get("model"), ctx.get("path"))
         if action_id == "home":   # 홈 위젯: 지금 접속 중 + 채팅에서 나눈 책

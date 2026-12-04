@@ -832,3 +832,22 @@ def test_live2d_character(relay):
         assert info["model"] == m and info["credit"] == ("" if m == "akari" else y.LIVE2D_CREDIT)
     p3, _ = make(relay, LIVE2D="off")
     assert fakecore.act(p3, "float_js")["live2d"] is None
+
+
+def test_live2d_bundled_libs_and_data(relay):
+    p, mod = make(relay)
+    y = mod.ym_bo_chat
+    info = fakecore.act(p, "float_js")["live2d"]
+    assert info["libs"] == list(y.LIVE2D_LIBS)
+    core = fakecore.act(p, "live2d_lib", {"name": "live2dcubismcore.min.js"})
+    assert core["ok"] and "Live2D Cubism Core" in core["js"][:200] and "Redistributable Code" in core["js"][:400]
+    assert "PIXI" in fakecore.act(p, "live2d_lib", {"name": "pixi.min.js"})["js"][:2000]
+    assert fakecore.act(p, "live2d_lib", {"name": "cubism4.min.js"})["ok"]
+    for bad in ("../ym_bo_chat.py", "LICENSE.pixi.js.txt", ""):
+        assert not fakecore.act(p, "live2d_lib", {"name": bad})["ok"]
+    for f in ("LICENSE.pixi.js.txt", "LICENSE.pixi-live2d-display.txt"):
+        assert os.path.exists(os.path.join(ROOT, "live2d", "lib", f))
+    # 원본 데이터도 그대로 (하루 소리, 아카리 원본 텍스처, 렌은 데이터만 - 목록에는 없음)
+    assert os.listdir(os.path.join(ROOT, "live2d", "haru", "sounds"))
+    assert os.path.exists(os.path.join(ROOT, "live2d", "akari", "akari.4096", "texture_00.png"))
+    assert y._live2d_json("ren", "meta.json")["hidden"] and "ren" not in [m for m, _ in y.live2d_models()]

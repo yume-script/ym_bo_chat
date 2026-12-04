@@ -1,0 +1,16 @@
+{
+  "name": "렌 (렌 포스터)",
+  "credit": "live2d",
+  "hidden": true,
+  "note": "Cubism 5.3 기능 - pixi-live2d-display 0.4.0으로 못 그려 목록에서 숨김",
+  "joy": {
+    "motion": "TapBody"
+  },
+  "shock": {
+    "motion": "TapBody"
+  },
+  "fit": {
+    "zoom": 2.0,
+    "top": 0.0
+  }
+}
