@@ -107,14 +107,17 @@ class LocalRoom:
         """화면에 보낼 모양 (누가 썼는지 계정 이름은 빼고 own으로만)"""
         return {"id": m["id"], "room": LOCAL, "nick": m["nick"], "server": m.get("server", ""), "text": m.get("text", ""),
                 "img": m.get("img", ""), "at": m.get("at", ""), "src": "bot" if m.get("bot") else "local",
-                "mine": not m.get("bot"), "own": bool(user) and m.get("user") == user, "bot": bool(m.get("bot"))}
+                "mine": not m.get("bot"), "own": bool(user) and m.get("user") == user, "bot": bool(m.get("bot")),
+                "book": m.get("book")}
 
-    def add(self, nick, server, text, user="", img="", bot=False, re=0):
+    def add(self, nick, server, text, user="", img="", bot=False, re=0, book=None):
         with self.lock:
             d = self._load()
             m = {"id": d["next"], "nick": nick, "server": server, "text": text, "img": img, "at": _now()}
             if re:
                 m["re"] = int(re)
+            if book:
+                m["book"] = book
             if bot:
                 m["bot"] = True
             else:
@@ -123,6 +126,7 @@ class LocalRoom:
             d["msgs"].append(m)
             for old in d["msgs"][:-KEEP]:
                 self._drop_image(old.get("img"))
+                self._drop_image((old.get("book") or {}).get("c"))
             d["msgs"] = d["msgs"][-KEEP:]
             self._save(d)
             return m
@@ -191,6 +195,7 @@ class LocalRoom:
                 raise PermissionError("내가 쓴 글만 지울 수 있습니다.")
             d["msgs"].remove(m)
             self._drop_image(m.get("img"))
+            self._drop_image((m.get("book") or {}).get("c"))
             self._save(d)
             self.gone = (self.gone + [mid])[-500:]
             return True
@@ -202,6 +207,7 @@ class LocalRoom:
             n = len(d["msgs"])
             for m in d["msgs"]:
                 self._drop_image(m.get("img"))
+                self._drop_image((m.get("book") or {}).get("c"))
             top = max([m["id"] for m in d["msgs"]] + [d.get("cleared", 0)])
             d["msgs"], d["cleared"] = [], top
             self._save(d)
@@ -240,6 +246,9 @@ class LocalRoom:
         msgs = [{"role": "system", "content": system}]
         for m in self.all("")[-CONTEXT:]:
             text = m["text"] + (" (그림 첨부)" if m["img"] else "")
+            if m.get("book"):
+                b = m["book"]
+                text += " [책 카드: %s%s%s]" % (b.get("t", ""), " / " + b["a"] if b.get("a") else "", " (%s)" % b["y"] if b.get("y") else "")
             if m["bot"]:
                 msgs.append({"role": "assistant", "content": text})
             else:

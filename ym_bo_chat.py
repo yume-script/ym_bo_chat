@@ -14,7 +14,7 @@ from flask import request, session
 
 from plugins.metadata.base import BaseMetadataProvider
 
-from . import bochat, linkprev, localroom
+from . import bochat, bookcard, linkprev, localroom
 
 log = logging.getLogger(__name__)
 HUB = None
@@ -124,6 +124,23 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         except bochat.RelayError as e:
             return {"success": True, "r": {"ok": False, "error": str(e)}}
 
+    def _gw(self):
+        return self.get_db_gateway("general")
+
+    @staticmethod
+    def _who():
+        return session.get("user_id"), session.get("role")
+
+    def _book_card(self, book_id):
+        """내 서재 책 → 카드 (내가 볼 수 있는 책만)"""
+        try:
+            b = bookcard.get(self._gw(), int(book_id), *self._who())
+        except (TypeError, ValueError):
+            b = None
+        if not b:
+            raise bochat.RelayError("그 책을 찾지 못했습니다.")
+        return bookcard.card_from(b)
+
     def _save_profile(self, hub, user, ctx):
         old = bochat.get_nick(user)
         nick = bochat.set_nick(user, ctx.get("nick")) if ctx.get("nick") is not None or not old else old
@@ -159,7 +176,7 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         preview = sorted(preview, key=lambda m: m["_k"])[-3:]
         mention = sorted(mention, key=lambda m: (m.get("at") or "", m["id"]))[-3:]
         return {"ok": True, "enabled": True, "latest": latest, "count": count, "rooms": rooms, "me": user,
-                "preview": [{"id": m["id"], "nick": m["nick"], "server": m["server"], "text": (("📷 " + (m["text"] or "사진")) if m.get("img") else m["text"])[:80], "room": m["room"],
+                "preview": [{"id": m["id"], "nick": m["nick"], "server": m["server"], "text": (("📚 " + m["book"]["t"] + (" " + m["text"] if m["text"] else "")) if m.get("book") else ("📷 " + (m["text"] or "사진")) if m.get("img") else m["text"])[:80], "room": m["room"],
                             "room_title": _room_title(cfg, m["room"]), "bot": bool(m.get("bot")), "own": bool(m.get("own")),
                             "mention": _mentions(m, nick)} for m in preview + [x for x in mention if x not in preview]],
                 "nick": nick}
@@ -201,8 +218,15 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         if action_id == "image":   # 채팅 그림 (열쇠로)
             return {"ok": True, "image": hub.image(ctx.get("key")) or ""}
         if action_id == "send":
-            msg = hub.send(str(ctx.get("room") or ""), ctx.get("text"), user, admin, image=ctx.get("image"), reply=ctx.get("reply") or 0)
+            msg = hub.send(str(ctx.get("room") or ""), ctx.get("text"), user, admin, image=ctx.get("image"), reply=ctx.get("reply") or 0,
+                           book=self._book_card(ctx.get("book_id")) if ctx.get("book_id") else None, cover=ctx.get("cover"))
             return {"ok": True, "message": msg}
+        if action_id == "book_search":   # 내 서재에서 책 찾기 (카드로 올릴 책)
+            return {"ok": True, "books": bookcard.search(self._gw(), ctx.get("q"), *self._who())}
+        if action_id == "book_find":   # 받은 카드의 책이 내 서재에 있나 (한 번에 10개까지)
+            cards = ctx.get("cards") if isinstance(ctx.get("cards"), list) else []
+            gw, who = self._gw(), self._who()
+            return {"ok": True, "found": [bookcard.find(gw, c, *who) for c in cards[:10]]}
         if action_id == "react":   # 공감 (이 글에 내가 고른 것 전부)
             em = ctx.get("emojis") if isinstance(ctx.get("emojis"), list) else []
             return {"ok": True, "id": int(ctx.get("id") or 0),

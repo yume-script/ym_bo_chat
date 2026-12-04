@@ -24,8 +24,9 @@ import urllib.parse
 import urllib.request
 
 try:
-    from . import localroom
+    from . import bookcard, localroom
 except ImportError:   # 패키지 밖에서 (시험 도구)
+    import bookcard
     import localroom
 
 log = logging.getLogger("ym_bo_chat")
@@ -66,6 +67,7 @@ BANNER_MAX = 160 * 1024     # 900x300 JPEG
 IMG_ROOM = "@img"
 IMAGE_MAX = 420 * 1024      # 채팅 그림 data: 주소 길이 (화면이 1280px JPEG로 줄여 보낸다)
 IMG_CACHE_MAX = 40 * 1024 * 1024
+COVER_MAX = 60 * 1024       # 책 카드 표지 (화면이 160x240 JPEG로 줄여 보낸다)
 _IMG_MARK = re.compile(r"\[\[img:(i[0-9a-f]{15})\]\]")
 _RE_MARK = re.compile(r"\[\[re:(\d{1,12})\]\]")     # 답장: 글 앞에 '[[re:원래 글 번호]]'
 REACT_ROOM = "@react"      # 공감: nick 칸 = '글번호|대화명@서버', text = 고른 그림글자들
@@ -258,15 +260,16 @@ def _msg(rec, me):
         rid = int(rec.get("id"))
     except (TypeError, ValueError):
         return None
-    text = clean_text(rec.get("text"), 1100)
+    text = clean_text(rec.get("text"), 12000)
     found = _IMG_MARK.search(text)   # 그림 첨부: 글에는 '[[img:열쇠]]'만, 그림은 room '@img' 글에
     img = found.group(1) if found else ""
     if found:
         text = _IMG_MARK.sub("", text).strip()
+    book, text = bookcard.decode(text)
     rf = _RE_MARK.search(text)
     if rf:
         text = _RE_MARK.sub("", text).strip()
-    return {"id": rid, "re": int(rf.group(1)) if rf else 0, "room": str(rec.get("room") or ""), "nick": clean_text(rec.get("nick"), 40) or "?",
+    return {"id": rid, "re": int(rf.group(1)) if rf else 0, "book": book, "room": str(rec.get("room") or ""), "nick": clean_text(rec.get("nick"), 40) or "?",
             "server": clean_text(rec.get("server"), 40), "text": text[:1000], "img": img,
             "at": str(rec.get("created_at") or ""), "src": str(rec.get("user_id") or ""), "mine": rec.get("user_id") == me}
 
@@ -314,7 +317,7 @@ class Hub:
         mod = moderation()
         with self.lock:
             st = self._room(room)
-            have = {m["id"] for m in st["msgs"]}
+            have = {m["id"] for m in st["msgs"]} | set(st["gone"])   # 지운 글은 늦게 온 받기로 되살리지 않는다
             for rec in recs:
                 m = _msg(rec, me)
                 if m and m["id"] not in have and m["room"] == room:
@@ -597,6 +600,8 @@ class Hub:
                 raise
         if m.get("img"):
             self._delete_image(r, m["img"])
+        if (m.get("book") or {}).get("c"):
+            self._delete_image(r, m["book"]["c"])
         with self.lock:
             self._forget(room, [mid])
         return room
@@ -623,6 +628,9 @@ class Hub:
                         found = _IMG_MARK.search(str(x.get("text") or ""))
                         if found:
                             self._delete_image(r, found.group(1))
+                        card = bookcard.decode(str(x.get("text") or ""))[0]
+                        if card and card.get("c"):
+                            self._delete_image(r, card["c"])
                     except RelayError as e:
                         if e.status != 404:
                             raise
@@ -633,7 +641,7 @@ class Hub:
         set_cleared(room, top)
         return {"cleared": top, "deleted": deleted}
 
-    def send(self, room, text, user, admin, image=None, reply=0):
+    def send(self, room, text, user, admin, image=None, reply=0, book=None, cover=None):
         cfg = self.get_cfg()
         if not cfg.enabled:
             raise RelayError("채팅이 꺼져 있습니다.")
@@ -644,7 +652,13 @@ class Hub:
         nick = get_nick(user)
         if not nick:
             raise RelayError("먼저 대화명을 정해 주세요.")
-        text = _RE_MARK.sub("", _IMG_MARK.sub("", clean_text(text, 100000))).strip()   # 손으로 쓴 표시는 뺀다
+        text = bookcard.MARK.sub("", _RE_MARK.sub("", _IMG_MARK.sub("", clean_text(text, 100000)))).strip()   # 손으로 쓴 표시는 뺀다
+        book = bookcard.clean(book) if book else None
+        if book:
+            book.pop("c", None)
+        cover = str(cover or "").strip() if book else ""
+        if cover and not clean_image(cover, COVER_MAX):
+            cover = ""
         try:
             reply = max(0, int(reply or 0))
         except (TypeError, ValueError):
@@ -653,7 +667,7 @@ class Hub:
         image = str(image or "").strip()
         if image and not clean_image(image, IMAGE_MAX):
             raise RelayError("그림이 너무 크거나 쓸 수 없는 형식입니다 (PNG·JPEG·WebP·GIF, %dKB까지)." % (IMAGE_MAX // 1024))
-        if not text and not image:
+        if not text and not image and not book:
             raise RelayError("내용을 적어 주세요.")
         if len(text) > limit:
             raise RelayError("%d자까지 쓸 수 있습니다." % limit)
@@ -673,7 +687,10 @@ class Hub:
             if image:
                 key = "i" + secrets.token_hex(8)[:15]
                 self.local.put_image(key, image)
-            m = self.local.add(nick, server_name(cfg), text, user=user, img=key, re=reply)
+            if cover:
+                book["c"] = "i" + secrets.token_hex(8)[:15]
+                self.local.put_image(book["c"], cover)
+            m = self.local.add(nick, server_name(cfg), text, user=user, img=key, re=reply, book=book)
             if localroom.called(cfg, text) and localroom.bot_ready(cfg):
                 self.local.summon(cfg, server_name(cfg), nick)
             return self.local.show(m, user)
@@ -681,6 +698,12 @@ class Hub:
         try:
             r = self.relay(cfg)
             body = ("[[re:%d]] %s" % (reply, text)).strip() if reply else text
+            if book:   # 책 카드: 표지는 그림처럼 따로, 글에는 카드 정보
+                if cover:
+                    book["c"] = "i" + secrets.token_hex(8)[:15]
+                    r.add({"room": IMG_ROOM, "nick": book["c"], "text": cover, "server": server_name(cfg)})
+                    self._img_put(book["c"], cover, r.user_id)
+                body = (bookcard.encode(book) + " " + body).strip()
             if image:   # 그림 먼저 올리고, 글에는 열쇠만
                 key = "i" + secrets.token_hex(8)[:15]
                 r.add({"room": IMG_ROOM, "nick": key, "text": image, "server": server_name(cfg)})

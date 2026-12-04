@@ -678,3 +678,60 @@ def test_link_preview_guard_and_parse(relay, monkeypatch):
     assert fakecore.act(p, "preview", {"url": "https://example.com/"})["preview"] is None
     st = fakecore.act(p, "state")
     assert st["emojis"][0] == "👍" and st["link_preview"] is False and st["presence"] is True
+
+
+# ── 책 카드 ──
+COVER = "data:image/jpeg;base64," + "B" * 2000
+
+
+def test_book_card_share_and_find(relay):
+    p, mod = make(relay)
+    gw = fakecore.GATEWAY
+    bid = gw.add(library_id=1, title="어린 왕자 1권", series_name="어린 왕자", author="생텍쥐페리", isbn="978-89-1234-567-8",
+                 publisher="책방", release_date="2015-03-01", summary="사막에 불시착한 비행사와\n어린 왕자", cover_image="lib1/abc.jpg")
+    gw.add(library_id=1, title="어린 왕자 2권", series_name="어린 왕자", author="생텍쥐페리")
+    gw.add(library_id=2, title="비밀 서재 책", author="누군가")
+    gw.add(library_id=1, title="지운 책", is_deleted=1)
+    # 찾기 (시리즈는 한 권만, 지운 책 빼고)
+    found = fakecore.act(p, "book_search", {"q": "어린"})["books"]
+    assert [b["series"] for b in found] == ["어린 왕자"] and found[0]["covers"][-1] == "/covers/lib1/abc.jpg"
+    assert fakecore.act(p, "book_search", {"q": "9788912345678"})["books"][0]["id"] == bid
+    assert fakecore.act(p, "book_search", {"q": "지운"})["books"] == []
+    # 권한 없는 서재는 안 보인다
+    fakecore.SESSION.update(username="kim", role="user", user_id=2)
+    gw.db.execute("INSERT INTO user_category_permissions VALUES (2, 1, 1)")
+    assert fakecore.act(p, "book_search", {"q": "비밀"})["books"] == []
+    assert "찾지 못" in fakecore.act(p, "send", {"room": "전체", "text": "", "book_id": 3})["error"]
+    fakecore.SESSION.update(username="admin", role="admin", user_id=1)
+    # 카드 보내기 (표지는 그림처럼 따로)
+    m = fakecore.act(p, "send", {"room": "전체", "text": "강추 [[book:eyJ0IjoiZmFrZSJ9]]", "book_id": bid, "cover": COVER})["message"]
+    assert m["text"] == "강추" and m["book"]["t"] == "어린 왕자" and m["book"]["i"] == "9788912345678" and m["book"]["y"] == "2015"
+    assert m["book"]["s"] == "사막에 불시착한 비행사와 어린 왕자" and m["book"]["c"].startswith("i")
+    assert fakecore.act(p, "image", {"key": m["book"]["c"]})["image"] == COVER
+    row = next(x for x in relay.rows if x["id"] == m["id"])
+    assert row["text"].startswith("[[book:") and row["text"].count("[[book:") == 1 and "file" not in row["text"]
+    assert fakecore.act(p, "unread", {})["preview"][-1]["text"] == "📚 어린 왕자 강추"
+    # 다른 서버 (서재에 같은 책 있음 / 없음)
+    relay.users["o"] = "t"
+    other = mod.bookcard.encode({"t": "데미안", "a": "헤르만 헤세", "i": "9780000000001"})
+    relay.add("o", {"room": "전체", "nick": "철수", "text": other + " 이 책 아세요?", "server": "b.net"})
+    relay.add("o", {"room": "전체", "nick": "영희", "text": "[[book:!!깨진것]] 깨진 카드", "server": "b.net"})
+    p.hub().fetch("전체")
+    lst = fakecore.act(p, "list", {"room": "전체"})["messages"]
+    assert lst[1]["book"] == {"t": "데미안", "a": "헤르만 헤세", "i": "9780000000001"} and lst[1]["text"] == "이 책 아세요?"
+    assert lst[2]["book"] is None
+    res = fakecore.act(p, "book_find", {"cards": [lst[1]["book"], m["book"], {"t": "어린 왕자", "a": "생텍쥐페리"}, {"x": 1}]})["found"]
+    assert res[0] is None and res[1]["id"] == bid and res[1]["series"] == "어린 왕자" and res[2]["id"] == bid and res[3] is None
+    # 지우면 표지도 지움
+    assert fakecore.act(p, "delete", {"id": m["id"]})["ok"]
+    assert not [x for x in relay.rows if x["room"] == "@img" and x["nick"] == m["book"]["c"]]
+
+
+def test_book_card_local_room(relay):
+    p, _ = make(relay)
+    bid = fakecore.GATEWAY.add(library_id=1, title="코스모스", author="칼 세이건")
+    m = fakecore.act(p, "send", {"room": "@local", "text": "", "book_id": bid, "cover": COVER})["message"]
+    assert m["book"]["t"] == "코스모스" and fakecore.act(p, "image", {"key": m["book"]["c"]})["image"] == COVER
+    assert fakecore.act(p, "list", {"room": "@local"})["messages"][0]["book"]["a"] == "칼 세이건"
+    assert fakecore.act(p, "clear", {"room": "@local"})["deleted"] == 1
+    assert fakecore.act(p, "image", {"key": m["book"]["c"]})["image"] == ""

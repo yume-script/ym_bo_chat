@@ -34,6 +34,11 @@
   </form>
   <div class="ybc-note" hidden></div>
   <div class="ybc-list" aria-live="polite"><div class="ybc-empty">채팅을 불러오는 중...</div></div>
+  <div class="ybc-bookpick" hidden>
+    <div class="ybc-bookpick-head"><input class="ybc-bookpick-q" placeholder="내 서재에서 책 찾기 (제목·저자·ISBN)" maxlength="80"><button type="button" class="ybc-bookpick-x" title="닫기">✕</button></div>
+    <div class="ybc-bookpick-list"></div>
+  </div>
+  <div class="ybc-attachbook" hidden><span class="ybc-attachbook-text"></span><button type="button" class="ybc-attachbook-x" title="책 카드 빼기">✕</button></div>
   <div class="ybc-attach" hidden>
     <img class="ybc-attach-img" alt="첨부할 그림">
     <span class="ybc-attach-info"></span>
@@ -43,6 +48,7 @@
   <div class="ybc-replybar" hidden><span class="ybc-replybar-text"></span><button type="button" class="ybc-replybar-x" title="답장 그만">✕</button></div>
   <form class="ybc-form" autocomplete="off">
     <button type="button" class="ybc-clip" title="그림 첨부 (붙여넣기·끌어다 놓기도 돼요)">📎</button>
+    <button type="button" class="ybc-bookbtn" title="내 서재의 책을 카드로 공유">📕</button>
     <button type="button" class="ybc-callbot" title="독서도우미 부르기" hidden>📚</button>
     <textarea class="ybc-input" rows="2" placeholder="메시지 (Enter 보내기, Shift+Enter 줄바꿈, 그림은 📎·붙여넣기)"></textarea>
     <button type="submit" class="ybc-send">보내기</button>

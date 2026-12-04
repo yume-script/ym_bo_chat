@@ -228,6 +228,117 @@
     });
     return card;
   }
+  // ── 책 카드 ──
+  var ALADIN = 'https://www.aladin.co.kr/search/wsearchresult.aspx?SearchTarget=All&SearchWord=';
+  var haves = {}, haveWait = [], haveTimer = null;   // 카드 → 내 서재에 있나 (Promise)
+  function cardKey(b) { return [b.i || '', b.t || '', b.a || ''].join('|'); }
+  function haveOf(b) {   // 잠깐 모았다가 한 번에 묻는다
+    var k = cardKey(b);
+    if (!haves[k]) haves[k] = new Promise(function (ok) {
+      haveWait.push({ b: b, ok: ok });
+      clearTimeout(haveTimer);
+      haveTimer = setTimeout(flushHave, 250);
+    });
+    return haves[k];
+  }
+  function flushHave() {
+    var batch = haveWait.splice(0, 10);
+    if (haveWait.length) haveTimer = setTimeout(flushHave, 50);
+    call('book_find', { cards: batch.map(function (x) { return x.b; }) }).then(function (r) {
+      batch.forEach(function (x, i) { x.ok((r.ok && r.found && r.found[i]) || null); });
+    }, function () { batch.forEach(function (x) { x.ok(null); }); });
+  }
+  function cardEl(b) {
+    var c = el('div', 'ybc-card'), cv;
+    if (b.c) {
+      cv = el('img', 'ybc-card-cover'); cv.alt = ''; cv.hidden = true;
+      getPic(b.c).then(function (d) { if (d) { cv.src = d; cv.hidden = false; } else cv.replaceWith(el('div', 'ybc-card-cover', '📖')); });
+    } else cv = el('div', 'ybc-card-cover', '📖');
+    c.appendChild(cv);
+    var bd = el('div', 'ybc-card-body');
+    bd.appendChild(el('div', 'ybc-card-title', '📚 ' + b.t));
+    var meta = [b.a, b.p, b.y].filter(Boolean).join(' · ');
+    if (meta) bd.appendChild(el('div', 'ybc-card-meta', meta));
+    if (b.s) bd.appendChild(el('div', 'ybc-card-sum', b.s));
+    if (b.i) bd.appendChild(el('div', 'ybc-card-meta', 'ISBN ' + b.i));
+    var foot = el('div', 'ybc-card-foot', '내 서재 확인 중...');
+    bd.appendChild(foot); c.appendChild(bd);
+    haveOf(b).then(function (h) {
+      foot.textContent = '';
+      if (h) {
+        foot.appendChild(el('span', 'have', '📗 내 서재에 있음'));
+        var o = el('button', '', '열기'); o.type = 'button';
+        o.onclick = function () {
+          if (typeof window.openBookDetail === 'function') window.openBookDetail(null, h.series || h.title, h.library_id, h.id, h.title);
+          else note('이 화면에서는 책을 열 수 없습니다. 서재에서 "' + (h.series || h.title) + '"을 찾아 주세요.');
+        };
+        foot.appendChild(o);
+        return;
+      }
+      foot.appendChild(el('span', 'nohave', '📕 내 서재에 없음'));
+      var a = el('a', '', '알라딘에서 찾기');
+      a.href = ALADIN + encodeURIComponent(b.i || [b.t, b.a].filter(Boolean).join(' '));
+      a.target = '_blank'; a.rel = 'noopener noreferrer';
+      foot.appendChild(a);
+      var cp = el('button', '', '제목 복사'); cp.type = 'button';
+      cp.onclick = function () {
+        var t = b.t + (b.a ? ' - ' + b.a : '');
+        (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { cp.textContent = '복사됨'; },
+          function () { window.prompt('제목을 복사하세요', t); });
+      };
+      foot.appendChild(cp);
+    });
+    return c;
+  }
+  // 책 고르기 (내 서재에서)
+  var pickBook = null, bookTimer = null;
+  var bpEl = $('.ybc-bookpick'), bpQ = $('.ybc-bookpick-q'), bpList = $('.ybc-bookpick-list');
+  function coverImg(urls) {
+    var i = 0, img = el('img'); img.alt = ''; img.loading = 'lazy';
+    img.onerror = function () { i++; if (i < urls.length) img.src = urls[i]; else img.replaceWith(el('div', 'ybc-nocover')); };
+    if (urls.length) img.src = urls[0]; else return el('div', 'ybc-nocover');
+    return img;
+  }
+  function setBook(b) {
+    pickBook = b;
+    $('.ybc-attachbook').hidden = !b;
+    if (b) $('.ybc-attachbook-text').textContent = '📚 ' + (b.series || b.title) + (b.author ? ' - ' + b.author : '') + ' (책 카드로 보냄)';
+  }
+  function findBooks() {
+    var q = bpQ.value.trim();
+    if (!q) { bpList.textContent = '제목·저자·ISBN을 적어 보세요.'; return; }
+    bpList.textContent = '찾는 중...';
+    call('book_search', { q: q }).then(function (r) {
+      bpList.textContent = '';
+      if (!r.ok) { bpList.textContent = r.error || '찾지 못했습니다.'; return; }
+      if (!r.books.length) { bpList.textContent = '내 서재에서 찾지 못했습니다.'; return; }
+      r.books.forEach(function (b) {
+        var it = el('button', 'ybc-bookpick-item'); it.type = 'button'; it.title = (b.series || b.title) + (b.author ? ' - ' + b.author : '');
+        it.appendChild(coverImg(b.covers || []));
+        it.appendChild(el('b', '', b.series || b.title));
+        it.appendChild(el('span', '', b.author || ''));
+        it.onclick = function () { setBook(b); bpEl.hidden = true; input.focus(); };
+        bpList.appendChild(it);
+      });
+    });
+  }
+  $('.ybc-bookbtn').onclick = function () {
+    bpEl.hidden = !bpEl.hidden;
+    if (!bpEl.hidden) { bpQ.focus(); if (!bpList.childNodes.length) bpList.textContent = '제목·저자·ISBN을 적어 보세요.'; }
+  };
+  $('.ybc-bookpick-x').onclick = function () { bpEl.hidden = true; };
+  $('.ybc-attachbook-x').onclick = function () { setBook(null); };
+  bpQ.addEventListener('input', function () { clearTimeout(bookTimer); bookTimer = setTimeout(findBooks, 350); });
+  bpQ.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(bookTimer); findBooks(); } if (e.key === 'Escape') bpEl.hidden = true; });
+  function bookCover(b) {   // 표지를 160x240 JPEG로 (안 되면 표지 없이)
+    var urls = (b.covers || []).slice(), i = 0;
+    function next() {
+      if (i >= urls.length) return Promise.resolve('');
+      return toJpeg(urls[i++], 160, 240, 60000).catch(next);
+    }
+    return next();
+  }
+
   // ── 답장 ──
   var replyTo = null;
   function quoteEl(q) {
@@ -374,6 +485,7 @@
     }
     body.appendChild(meta);
     if (m.reply) body.appendChild(quoteEl(m.reply));
+    if (m.book) body.appendChild(cardEl(m.book));
     if (m.img) body.appendChild(picEl(m.img));
     if (m.text || !m.img) body.appendChild(richText(m.text));
     if (S && S.nick && !me && m.text && m.text.indexOf('@' + S.nick) >= 0) box.classList.add('mention');
@@ -469,12 +581,15 @@
   }
   function send() {
     var text = input.value.trim();
-    if ((!text && !attach) || sendBtn.disabled) return;
+    if ((!text && !attach && !pickBook) || sendBtn.disabled) return;
     if (!S.nick) { note('먼저 대화명을 정해 주세요.'); openEditor(false); return; }
     sendBtn.disabled = true;
-    call('send', { room: room, text: text, image: attach, reply: replyTo ? replyTo.id : 0 }).then(function (r) {
+    var book = pickBook;
+    (book ? bookCover(book) : Promise.resolve('')).then(function (cover) {
+      return call('send', { room: room, text: text, image: attach, reply: replyTo ? replyTo.id : 0, book_id: book ? book.id : 0, cover: cover });
+    }).then(function (r) {
       if (!r.ok) { note(r.error); return; }
-      note(''); input.value = ''; setAttach(''); setReply(null);
+      note(''); input.value = ''; setAttach(''); setReply(null); setBook(null);
       if (r.message) show([r.message], true);
     }).catch(function (e) { note('보내지 못했습니다: ' + e.message); })
       .finally(function () { sendBtn.disabled = !(S && S.can_write); input.focus(); });
@@ -682,7 +797,7 @@
   function toJpeg(url, w, h, max) {
     return new Promise(function (resolve, reject) {
       var img = new Image();
-      img.onload = function () {
+      img.onload = function () { try {
         var c = document.createElement('canvas'); c.width = w; c.height = h;
         var g = c.getContext('2d'), s = Math.max(w / img.naturalWidth, h / img.naturalHeight);
         var dw = img.naturalWidth * s, dh = img.naturalHeight * s;
@@ -693,7 +808,7 @@
           if (d.length <= max) { resolve(d); return; }
         }
         reject(new Error('그림을 충분히 줄이지 못했습니다.'));
-      };
+      } catch (e) { reject(e); } };   // 다른 주소 그림은 캔버스가 막을 수 있다
       img.onerror = function () { reject(new Error('그림을 읽지 못했습니다.')); };
       img.src = url;
     });
@@ -781,7 +896,7 @@
       listEl.textContent = ''; listEl.appendChild(el('div', 'ybc-empty', '관리자가 채팅을 꺼 두었습니다.'));
       input.disabled = sendBtn.disabled = $('.ybc-clip').disabled = true; loadAdmin(); return;
     }
-    if (!r.can_write) { input.disabled = sendBtn.disabled = $('.ybc-clip').disabled = true; input.placeholder = '이 서버에서는 관리자만 글을 쓸 수 있습니다 (읽기만 가능)'; }
+    if (!r.can_write) { input.disabled = sendBtn.disabled = $('.ybc-clip').disabled = $('.ybc-bookbtn').disabled = true; input.placeholder = '이 서버에서는 관리자만 글을 쓸 수 있습니다 (읽기만 가능)'; }
     r.rooms.forEach(function (x) {
       var b = el('button', 'ybc-room' + (x.local ? ' local' : ''), x.title); b.type = 'button'; b.dataset.room = x.id;
       b.title = x.local ? '이 서버(같은 도메인)로 들어온 사람끼리만 쓰는 방' + (r.bot_ready ? ' · ' + r.bot + '를 부를 수 있어요' : '') : '다른 BookOasis 서버 사람들과 함께 쓰는 방';
