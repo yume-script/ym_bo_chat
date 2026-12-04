@@ -53,7 +53,8 @@ DEFAULTS = {
     "LINK_PREVIEW": "1",
     "LOCAL_ROOM_NAME": "",
 }
-KEEP = 200              # 방마다 기억하는 글 수
+KEEP = 1000             # 방마다 기억하는 글 수 (이전 글 보기용, 이 서버가 본 글만)
+DEEP = 200              # 이전 글을 처음 찾을 때 릴레이에서 한 번에 받는 수 (릴레이 최대)
 FETCH = 50              # 한 번에 받는 글 수
 ACTIVE_SEC = 90         # 이 시간 안에 누가 본 방만 받아 온다
 TIMEOUT = 8
@@ -442,6 +443,31 @@ class Hub:
             out["online"] = self.online_view(cfg)
             out["reacts"] = self.react_map([m["id"] for m in every[-FETCH * 2:]], me)   # 화면에 있는 글의 공감 바뀜
         return out
+
+    def older(self, room, before, user=""):
+        """이전 글 보기: before보다 앞선 글 50개 (처음 한 번은 릴레이에서 200개를 받아 둔다)"""
+        cfg = self.get_cfg()
+        try:
+            before = int(before or 0)
+        except (TypeError, ValueError):
+            before = 0
+        if room == LOCAL and cfg.local_on:
+            return self.local.older(before, user)
+        if room not in cfg.rooms:
+            raise RelayError("없는 방입니다.")
+        with self.lock:
+            deep = self._room(room).get("deep")
+        if not deep:
+            r = self.relay(cfg)
+            self.merge(room, r.records(room, DEEP), r.user_id)
+            with self.lock:
+                self._room(room)["deep"] = True
+        every = self.merge(room, [], "")
+        nick = get_nick(user) if user else ""
+        me = "%s@%s" % (nick, server_name(cfg)) if nick else ""
+        old = [m for m in every if not before or m["id"] < before]
+        out = [self.decorate(dict(m, own=bool(nick) and m["mine"] and m["nick"] == nick), every, me) for m in old[-FETCH:]]
+        return {"room": room, "messages": out, "more": len(old) > FETCH}
 
     # ── 답장·공감 ──
     def decorate(self, m, every, me):

@@ -506,10 +506,45 @@
     var stick = listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 60;
     var empty = listEl.querySelector('.ybc-empty'); if (empty) empty.remove();
     msgs.forEach(function (m) { draw(m); if (!sent && m.id > last) last = m.id; });
+    ensureMore();
     if (stick || msgs.some(own)) listEl.scrollTop = listEl.scrollHeight;
     loadProfiles();
     markSeen();
   }
+  // ── 이전 글 더 보기 (위로 올리거나 단추) ──
+  var moreEl = null, olderBusy = false, noMore = false;
+  function ensureMore() {
+    if (noMore || !listEl.querySelector('.ybc-msg')) { if (moreEl) moreEl.remove(); return; }
+    if (moreEl && moreEl.isConnected && listEl.firstChild === moreEl) return;
+    moreEl = el('button', 'ybc-more', '▲ 이전 글 더 보기'); moreEl.type = 'button';
+    moreEl.onclick = loadOlder;
+    listEl.insertBefore(moreEl, listEl.firstChild);
+  }
+  function loadOlder() {
+    if (olderBusy || noMore) return;
+    var first = listEl.querySelector('.ybc-msg');
+    if (!first) return;
+    olderBusy = true;
+    var g = gen, rm = room;
+    if (moreEl) moreEl.textContent = '불러오는 중...';
+    call('older', { room: rm, before: +first.dataset.id }).then(function (r) {
+      if (g !== gen) return;
+      if (!r.ok) { note(r.error); return; }
+      var h = listEl.scrollHeight, top = listEl.scrollTop;
+      (r.messages || []).forEach(draw);
+      if (!r.more || !(r.messages || []).length) {
+        noMore = true;
+        if (moreEl) moreEl.remove();
+        listEl.insertBefore(el('div', 'ybc-start', '— 이 방에서 볼 수 있는 처음 글입니다 —'), listEl.firstChild);
+      }
+      listEl.scrollTop = top + (listEl.scrollHeight - h);   // 보던 자리 그대로
+      loadProfiles();
+    }).catch(function (e) { note('이전 글을 받지 못했습니다: ' + e.message); })
+      .finally(function () { olderBusy = false; if (moreEl) moreEl.textContent = '▲ 이전 글 더 보기'; });
+  }
+  listEl.addEventListener('scroll', function () {
+    if (listEl.scrollTop < 30 && listEl.scrollHeight > listEl.clientHeight + 40) loadOlder();
+  });
   function markSeen() {   // 보고 있으면 왼쪽 메뉴의 새 글 배지를 지운다
     if (!document.hidden && root.isConnected && window.__ybcWatch) {
       var top = 0;
@@ -571,7 +606,7 @@
       .finally(function () { busy = false; if (root.isConnected) timer = setTimeout(poll, (S && S.poll || 3) * 1000); });
   }
   function pick(r) {
-    room = r; last = 0; gen++; setReply(null);
+    room = r; last = 0; gen++; setReply(null); noMore = false; olderBusy = false; moreEl = null;
     roomsEl.querySelectorAll('.ybc-room').forEach(function (b) { b.classList.toggle('on', b.dataset.room === r); });
     var bot = r === LOCAL && S && S.bot_ready && S.can_write;
     botBtn.hidden = !bot; typingEl.hidden = true;

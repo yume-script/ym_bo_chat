@@ -735,3 +735,35 @@ def test_book_card_local_room(relay):
     assert fakecore.act(p, "list", {"room": "@local"})["messages"][0]["book"]["a"] == "칼 세이건"
     assert fakecore.act(p, "clear", {"room": "@local"})["deleted"] == 1
     assert fakecore.act(p, "image", {"key": m["book"]["c"]})["image"] == ""
+
+
+def test_older_messages(relay):
+    p, mod = make(relay)
+    relay.users["o"] = "t"
+    for i in range(130):
+        relay.add("o", {"room": "전체", "nick": "철수", "text": "글 %d" % i, "server": "b.net"})
+    first = fakecore.act(p, "list", {"room": "전체"})["messages"]
+    assert len(first) == 50 and first[0]["text"] == "글 80"
+    o = fakecore.act(p, "older", {"room": "전체", "before": first[0]["id"]})
+    assert o["ok"] and [m["text"] for m in o["messages"]][:1] == ["글 30"] and len(o["messages"]) == 50 and o["more"]
+    o2 = fakecore.act(p, "older", {"room": "전체", "before": o["messages"][0]["id"]})
+    assert [m["text"] for m in o2["messages"]][0] == "글 0" and len(o2["messages"]) == 30 and not o2["more"]
+    deep = [c for c in relay.calls if c[2].get("filter_value") == "전체" and c[2].get("limit") == "200"]
+    assert len(deep) == 1   # 릴레이에서 깊게 받기는 한 번만
+    assert "없는 방" in fakecore.act(p, "older", {"room": "없는방", "before": 1})["error"]
+    # 🏠 방
+    for i in range(60):
+        fakecore.act(p, "send", {"room": "@local", "text": "여기 %d" % i}) if i % 6 else None
+    mod.ym_bo_chat.HUB.sent.clear()
+    for i in range(55):
+        mod.ym_bo_chat.HUB.local.add("관리자", "테스트서버", "로컬 %d" % i, user="admin")
+    lst = fakecore.act(p, "list", {"room": "@local"})["messages"]
+    lo = fakecore.act(p, "older", {"room": "@local", "before": lst[0]["id"]})
+    assert lo["ok"] and lo["messages"] and lo["messages"][-1]["id"] < lst[0]["id"] and lo["messages"][-1]["own"]
+
+
+def test_home_widget_files():
+    html = open(os.path.join(ROOT, "dashboard.html"), encoding="utf-8").read()
+    js = open(os.path.join(ROOT, "dashboard.js"), encoding="utf-8").read()
+    assert "ybw-input" in html and "ybw-bot" in html
+    assert "'send'" in js and "'list'" in js and "innerHTML" not in js
