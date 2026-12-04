@@ -305,7 +305,7 @@
           model.y = fit.top != null ? 6 - fit.top * model.height : (H - model.height) / 2;   // top: 위에서 얼마나 잘라 보일지 (몸 높이 비율)
           app.stage.addChild(model);
           model.on('hit', function () {});
-          var sayTimer = null, exTimer = null, P = window.PIXI.live2d.MotionPriority;
+          var exTimer = null, P = window.PIXI.live2d.MotionPriority;
           L2D = {
             model: model, app: app, canvas: canvas, urls: urls,
             act: function (kind, text) {   // kind: 'joy' | 'shock' → meta.json의 모션 무리·표정
@@ -320,12 +320,7 @@
                   }, 4000);
                 }
               } catch (e) { /* 모션이 없으면 무시 */ }
-              if (text && card.hidden) {   // 창을 닫아 두었으면 말풍선으로 살짝
-                sayEl.textContent = text.length > 70 ? text.slice(0, 70) + '…' : text;
-                sayEl.hidden = false;
-                clearTimeout(sayTimer);
-                sayTimer = setTimeout(function () { sayEl.hidden = true; }, 7000);
-              }
+              say(text);
             },
             pause: function (on) { if (on) app.stop(); else app.start(); }
           };
@@ -338,6 +333,47 @@
         });
       });
   }
+  var sayTimer = null;
+  function say(text) {   // 창을 닫아 두었으면 말풍선으로 살짝
+    if (!text || !card.hidden) return;
+    sayEl.textContent = text.length > 70 ? text.slice(0, 70) + '…' : text;
+    sayEl.hidden = false;
+    clearTimeout(sayTimer);
+    sayTimer = setTimeout(function () { sayEl.hidden = true; }, 7000);
+  }
+  function useImage() {   // 그림 캐릭터: 내가 올린 그림 한 장이 통통 움직인다
+    stopLive2D();
+    var seq = l2dSeq;
+    return call('char_image').then(function (r) {
+      if (seq !== l2dSeq) return false;
+      if (!r.ok) throw new Error(r.error || '그림을 받지 못했습니다');
+      var img = el('img', 'ybf-img'), old = shadow.querySelector('.ybf-l2d'), moveT = null;
+      img.alt = ''; img.draggable = false; img.src = 'data:' + r.mime + ';base64,' + r.b64;
+      if (old) old.replaceWith(img); else avatar.insertBefore(img, avatar.firstChild);
+      L2D = {
+        canvas: img, kind: 'image',
+        model: { focus: function (x, y) {   // 마우스 쪽으로 살짝 기운다
+          var r2 = img.getBoundingClientRect(), dx = (x - r2.width / 2) / Math.max(200, window.innerWidth / 3);
+          img.style.setProperty('--tilt', Math.max(-8, Math.min(8, dx * 8)).toFixed(1) + 'deg');
+        } },
+        act: function (kind, text) {
+          img.classList.remove('joy', 'shock'); void img.offsetWidth;
+          img.classList.add(kind === 'shock' ? 'shock' : 'joy');
+          clearTimeout(moveT); moveT = setTimeout(function () { img.classList.remove('joy', 'shock'); }, 1300);
+          say(text);
+        },
+        pause: function (on) { img.style.animationPlayState = on ? 'paused' : ''; },
+        destroy: function () { img.replaceWith(el('canvas', 'ybf-l2d')); }
+      };
+      avatar.hidden = false; fab.hidden = true; avatar.title = '📚 내 그림 · 독서도우미';
+      avatar.appendChild(fabBadge); host.classList.add('l2d');
+      return true;
+    }).catch(function (e) {
+      if (window.console) console.warn('[BO 채팅] 그림 캐릭터를 띄우지 못했습니다:', e && e.message);
+      if (seq === l2dSeq) stopLive2D();
+      return false;
+    });
+  }
   window.addEventListener('pointermove', function (e) {   // 시선이 마우스를 따라온다
     if (!L2D || host.style.display === 'none') return;
     var r = L2D.canvas.getBoundingClientRect();
@@ -346,6 +382,7 @@
   var l2dSeq = 0;
   function stopLive2D() {   // 캐릭터를 내리고 📚 단추로
     l2dSeq++;
+    if (L2D && L2D.destroy) { L2D.destroy(); L2D = null; }
     if (L2D) {
       try { L2D.app.destroy(true, { children: true, texture: true, baseTexture: true }); } catch (e) { /* 무시 */ }
       Object.keys(L2D.urls || {}).forEach(function (k) { URL.revokeObjectURL(L2D.urls[k]); });
@@ -367,37 +404,141 @@
 
   // 🎭 캐릭터 고르기 (사람마다, 서버에 저장)
   var chrBtn = shadow.querySelector('.ybf-chr'), pickEl = shadow.querySelector('.ybf-pick'),
-    pickList = shadow.querySelector('.ybf-pick-list'), pickNote = shadow.querySelector('.ybf-pick-note');
+    pickList = shadow.querySelector('.ybf-pick-list'), pickNote = shadow.querySelector('.ybf-pick-note'),
+    pickImgBtn = shadow.querySelector('.ybf-pick-img'), pickDelBtn = shadow.querySelector('.ybf-pick-del'), pickFile = shadow.querySelector('.ybf-pick-file');
   var CH = null;
   function drawPick() {
     pickList.textContent = '';
     if (!CH) return;
-    var items = [{ id: '', name: '기본 (' + CH.default_name + ')' }].concat(CH.list).concat([{ id: 'off', name: '📚 단추만' }]);
+    var items = [{ id: '', name: '기본 (' + CH.default_name + ')' }];
+    if (CH.has_image) items.push({ id: 'img', name: '🖼 내 그림' });
+    items = items.concat(CH.list).concat([{ id: 'off', name: '📚 단추만' }]);
     items.forEach(function (x) {
       var b = el('button', x.id === CH.mine ? 'on' : '', x.name); b.type = 'button';
       b.onclick = function () { pick2d(x.id); };
       pickList.appendChild(b);
     });
+    pickImgBtn.textContent = CH.has_image ? '🖼 그림 바꾸기' : '🖼 그림 올리기';
+    pickDelBtn.hidden = !CH.has_image; pickImgBtn.disabled = pickDelBtn.disabled = false;
+  }
+  function apply(r) {   // live2d_set·그림 올리기 응답 → 캐릭터 다시 띄우기
+    CH = r.characters; drawPick();
+    var go = CH.image ? useImage() : useLive2D(r.live2d);
+    return go.then(function (ok) {
+      pickNote.textContent = (CH.image || r.live2d) && !ok ? '캐릭터를 띄우지 못해 📚 단추로 보여요' : '';
+      if (ok && L2D) L2D.act('joy');
+    });
+  }
+  function busyPick(t) { pickEl.querySelectorAll('button').forEach(function (b) { b.disabled = true; }); pickNote.textContent = t; }
+  function clearBg(cx, w, h) {   // 가장자리와 이어진 흰(밝은 단색) 배경 → 투명 (캐릭터 안쪽 흰색은 테두리 선에 막혀 남는다)
+    var d = cx.getImageData(0, 0, w, h), p = d.data, i, n = w * h, R = Math.max(4, Math.round(Math.max(w, h) / 110));
+    var light = new Uint8Array(n);
+    for (i = 0; i < n; i++) light[i] = p[i * 4 + 3] > 250 && p[i * 4] > 232 && p[i * 4 + 1] > 232 && p[i * 4 + 2] > 232 ? 1 : 0;
+    if (!(light[0] && light[w - 1] && light[n - w] && light[n - 1])) return false;   // 네 귀퉁이가 흰색일 때만
+    // 선을 R픽셀 두껍게 본다 (손그림 선의 틈으로 몸 안쪽까지 지워지지 않게)
+    var wall = new Uint8Array(n), x, y, dx, dy;
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+      if (light[y * w + x]) continue;
+      for (dy = -R; dy <= R; dy++) for (dx = -R; dx <= R; dx++) {
+        var yy = y + dy, xx = x + dx;
+        if (yy >= 0 && yy < h && xx >= 0 && xx < w) wall[yy * w + xx] = 1;
+      }
+    }
+    var seen = new Uint8Array(n), st = [];
+    for (i = 0; i < w; i++) { st.push(i, n - w + i); }
+    for (i = 0; i < h; i++) { st.push(i * w, i * w + w - 1); }
+    while (st.length) {
+      var j = st.pop();
+      if (seen[j] || wall[j]) continue;
+      seen[j] = 1;
+      x = j % w;
+      if (x > 0) st.push(j - 1);
+      if (x < w - 1) st.push(j + 1);
+      if (j >= w) st.push(j - w);
+      if (j < n - w) st.push(j + w);
+    }
+    for (var k = 0; k < R; k++) {   // 두껍게 본 만큼, 선 바깥쪽 흰 띠를 지운다
+      var add = [];
+      for (i = 0; i < n; i++) {
+        if (seen[i] || !light[i]) continue;
+        x = i % w;
+        if ((x > 0 && seen[i - 1] === 1) || (x < w - 1 && seen[i + 1] === 1) || (i >= w && seen[i - w] === 1) || (i < n - w && seen[i + w] === 1)) add.push(i);
+      }
+      add.forEach(function (q) { seen[q] = 1; });
+    }
+    var cleared = 0;
+    for (i = 0; i < n; i++) {
+      if (seen[i]) { p[i * 4 + 3] = 0; cleared++; continue; }
+      x = i % w;   // 지운 곳과 닿은 밝은 가장자리는 반쯤 투명하게 (흰 테두리 줄이기)
+      if ((x > 0 && seen[i - 1]) || (x < w - 1 && seen[i + 1]) || (i >= w && seen[i - w]) || (i < n - w && seen[i + w])) {
+        var lum = (p[i * 4] + p[i * 4 + 1] + p[i * 4 + 2]) / 3;
+        if (lum > 180) p[i * 4 + 3] = Math.min(p[i * 4 + 3], Math.round(255 * (255 - lum) / 75));
+      }
+    }
+    if (!cleared) return false;
+    cx.putImageData(d, 0, 0);
+    return true;
+  }
+  function shrink(file) {   // 600px 안으로 줄이고 흰 배경은 투명하게, PNG로 (움직이는 GIF는 그대로)
+    return new Promise(function (ok, bad) {
+      var rd = new FileReader();
+      rd.onerror = function () { bad(new Error('그림을 읽지 못했습니다')); };
+      rd.onload = function () {
+        if (file.type === 'image/gif') return ok(rd.result);
+        var im = new Image();
+        im.onerror = function () { bad(new Error('그림 파일이 아닙니다')); };
+        im.onload = function () {
+          var k = Math.min(1, 600 / Math.max(im.naturalWidth, im.naturalHeight));
+          var c = document.createElement('canvas'), cx;
+          c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+          cx = c.getContext('2d', { willReadFrequently: true });
+          cx.drawImage(im, 0, 0, c.width, c.height);
+          var cleared = false;
+          try { cleared = clearBg(cx, c.width, c.height); } catch (e) { /* 읽을 수 없는 그림이면 그대로 */ }
+          if (!cleared && k === 1 && file.size < 1500000) return ok(rd.result);
+          ok(c.toDataURL('image/png'));
+        };
+        im.src = rd.result;
+      };
+      rd.readAsDataURL(file);
+    });
   }
   function pick2d(id) {
     if (CH && id === CH.mine) return;
-    pickList.querySelectorAll('button').forEach(function (b) { b.disabled = true; });
-    pickNote.textContent = '바꾸는 중...';
+    busyPick('바꾸는 중...');
     call('live2d_set', { model: id }).then(function (r) {
       if (!r.ok) throw new Error(r.error || '바꾸지 못했습니다');
-      CH = r.characters; drawPick();
-      return useLive2D(r.live2d).then(function (ok) {
-        pickNote.textContent = r.live2d && !ok ? '캐릭터를 띄우지 못해 📚 단추로 보여요' : '';
-        if (ok && L2D) L2D.act('joy');
-      });
+      return apply(r);
     }).catch(function (e) { pickNote.textContent = e.message; drawPick(); });
   }
+  pickImgBtn.addEventListener('click', function () { pickFile.value = ''; pickFile.click(); });
+  pickFile.addEventListener('change', function () {
+    var f = pickFile.files && pickFile.files[0];
+    if (!f) return;
+    busyPick('올리는 중...');
+    shrink(f).then(function (url) {
+      if (url.length > 2900000) throw new Error('그림이 너무 큽니다 (2MB까지)');
+      return call('char_image_put', { b64: url });
+    }).then(function (r) {
+      if (!r.ok) throw new Error(r.error || '올리지 못했습니다');
+      return apply(r);
+    }).catch(function (e) { pickNote.textContent = e.message; drawPick(); });
+  });
+  pickDelBtn.addEventListener('click', function () {
+    if (!window.confirm('올린 그림을 지울까요?')) return;
+    busyPick('지우는 중...');
+    call('char_image_del').then(function (r) {
+      if (!r.ok) throw new Error(r.error || '지우지 못했습니다');
+      return apply(r);
+    }).catch(function (e) { pickNote.textContent = e.message; drawPick(); });
+  });
   chrBtn.addEventListener('click', function () {
     pickEl.hidden = !pickEl.hidden; chrBtn.classList.toggle('on', !pickEl.hidden);
     if (!pickEl.hidden && !CH) call('characters').then(function (r) { if (r.ok) { CH = r.characters; drawPick(); } });
   });
   call('characters').then(function (r) {
-    if (r.ok && r.characters && r.characters.list && r.characters.list.length) { CH = r.characters; chrBtn.hidden = false; drawPick(); }
+    if (r.ok && r.characters && r.characters.list) { CH = r.characters; chrBtn.hidden = false; drawPick(); }
+    if (r.ok && r.characters && r.characters.image && !live2d) useImage();   // 그림 캐릭터를 고른 사람
   }).catch(function () {});
 
   useLive2D(live2d);

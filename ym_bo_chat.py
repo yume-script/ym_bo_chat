@@ -96,7 +96,9 @@ def live2d_pref(user):
 def set_live2d_pref(user, model):
     """'' = 관리자 기본값 따르기, 'off' = 📚 단추만, 그 밖에는 목록에 있는 모델만"""
     model = str(model or "")
-    if model not in ("", "off") and model not in [m for m, _ in live2d_models()]:
+    if model == IMG and not char_image_path(user):
+        raise ValueError("먼저 그림을 올려 주세요.")
+    if model not in ("", "off", IMG) and model not in [m for m, _ in live2d_models()]:
         raise ValueError("없는 캐릭터입니다.")
     with _PREF_LOCK:
         d = bochat._load(PREF_FILE, {})
@@ -111,14 +113,90 @@ def set_live2d_pref(user, model):
 def live2d_choice(cfg, user):
     """이 사람이 볼 캐릭터: 고른 것이 있으면 그것, 없으면 관리자 기본값"""
     mine = live2d_pref(user)
-    if mine == "off" or (mine and mine in [m for m, _ in live2d_models()]):
+    if mine == "off" or (mine and mine in [m for m, _ in live2d_models()]) or (mine == IMG and char_image_path(user)):
         return mine
     return cfg.text("LIVE2D")
+
+
+# 그림 캐릭터: 사람마다 올린 그림 한 장 (PNG·JPEG·GIF·WebP) → 📚 창에서 통통 움직인다
+IMG = "img"                     # live2d_pref 값 (모델 폴더 이름과 겹치지 않게 live2d/에 img 폴더를 두지 않는다)
+IMG_DIR = "char_img"            # data_dir() 아래
+IMG_MAX = 2 * 1024 * 1024
+_IMG_KINDS = ((b"\x89PNG\r\n\x1a\n", "png", "image/png"), (b"\xff\xd8\xff", "jpg", "image/jpeg"),
+              (b"GIF87a", "gif", "image/gif"), (b"GIF89a", "gif", "image/gif"))
+
+
+def _img_kind(data):
+    for magic, ext, mime in _IMG_KINDS:
+        if data.startswith(magic):
+            return ext, mime
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp", "image/webp"
+    return None
+
+
+def _img_base(user):
+    return os.path.join(bochat.data_dir(), IMG_DIR, hashlib.sha256(("ybc|" + user).encode("utf-8")).hexdigest()[:32])
+
+
+def char_image_path(user):
+    if not user:
+        return ""
+    for _, ext, _ in _IMG_KINDS + ((b"", "webp", ""),):
+        p = _img_base(user) + "." + ext
+        if os.path.isfile(p):
+            return p
+    return ""
+
+
+def set_char_image(user, b64):
+    """그림 올리기 (예전 그림은 바꾼다) → 그림 캐릭터로 고름"""
+    try:
+        data = base64.b64decode(str(b64 or "").split(",", 1)[-1], validate=True)
+    except (ValueError, TypeError):
+        raise ValueError("그림을 읽지 못했습니다.")
+    if not data:
+        raise ValueError("그림이 비어 있습니다.")
+    if len(data) > IMG_MAX:
+        raise ValueError("그림이 너무 큽니다 (2MB까지).")
+    kind = _img_kind(data)
+    if not kind:
+        raise ValueError("PNG·JPEG·GIF·WebP 그림만 올릴 수 있습니다.")
+    with _PREF_LOCK:
+        os.makedirs(os.path.join(bochat.data_dir(), IMG_DIR), exist_ok=True)
+        del_char_image(user, keep_pref=True)
+        tmp = _img_base(user) + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, _img_base(user) + "." + kind[0])
+    set_live2d_pref(user, IMG)
+
+
+def del_char_image(user, keep_pref=False):
+    p = char_image_path(user)
+    while p:
+        os.remove(p)
+        p = char_image_path(user)
+    if not keep_pref and live2d_pref(user) == IMG:
+        set_live2d_pref(user, "")
+
+
+def char_image(user):
+    """{b64, mime, ver} 또는 None"""
+    p = char_image_path(user)
+    if not p:
+        return None
+    with open(p, "rb") as f:
+        data = f.read()
+    kind = _img_kind(data) or ("", "application/octet-stream")
+    return {"b64": base64.b64encode(data).decode("ascii"), "mime": kind[1], "ver": hashlib.md5(data).hexdigest()[:12]}
 
 
 def live2d_info(cfg, user=""):
     """떠 있는 창의 캐릭터 (끄면 None). ver는 파일이 바뀌면 바뀌어 브라우저 캐시를 새로 받게 한다"""
     model = live2d_choice(cfg, user)
+    if model == IMG:
+        return None
     if not _ID_RE.match(model):
         return None
     meta, m3 = _live2d_json(model, "meta.json"), _live2d_json(model, "model3.json")
@@ -309,7 +387,8 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         names = dict(live2d_models())
         default = cfg.text("LIVE2D")
         return {"mine": live2d_pref(user), "default": default, "default_name": names.get(default, "끄기"),
-                "list": [{"id": m, "name": n} for m, n in live2d_models()]}
+                "list": [{"id": m, "name": n} for m, n in live2d_models()],
+                "has_image": bool(char_image_path(user)), "image": live2d_choice(cfg, user) == IMG}
 
     def _home(self, hub, cfg, user):
         """홈 위젯: 지금 접속 중 (모든 서버) + 최근 채팅에서 나눈 책 6권 (같은 책은 한 번, 내 서재에 있으면 표시)"""
@@ -376,6 +455,20 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
             except ValueError as e:
                 return {"ok": False, "error": str(e)}
             return {"ok": True, "live2d": live2d_info(cfg, user), "characters": self._characters(cfg, user)}
+        if action_id in ("char_image_put", "char_image_del"):   # 내 그림 캐릭터 올리기·지우기
+            if not user:
+                return {"ok": False, "error": "로그인해야 그림을 올릴 수 있습니다."}
+            try:
+                if action_id == "char_image_put":
+                    set_char_image(user, ctx.get("b64"))
+                else:
+                    del_char_image(user)
+            except (ValueError, OSError) as e:
+                return {"ok": False, "error": str(e)}
+            return {"ok": True, "live2d": live2d_info(cfg, user), "characters": self._characters(cfg, user)}
+        if action_id == "char_image":   # 내 그림 (그림 캐릭터일 때 창이 받아 띄움)
+            img = char_image(user)
+            return {"ok": bool(img), **(img or {"error": "그림이 없습니다."})}
         if action_id == "live2d_lib":   # 그리는 라이브러리 (Cubism Core·pixi.js·pixi-live2d-display)
             return live2d_lib(ctx.get("name"))
         if action_id == "live2d_file":   # 📚 도우미 캐릭터 파일 (model.json에 적힌 것만)

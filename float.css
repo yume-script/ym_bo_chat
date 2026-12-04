@@ -63,3 +63,16 @@
   font: inherit; font-size: 0.75rem; cursor: pointer; }
 .ybf-pick-list button.on { background: var(--app-accent, #5b8def); border-color: transparent; color: #fff; }
 .ybf-pick-list button:disabled { opacity: 0.5; cursor: default; }
+.ybf-pick-tools { display: flex; align-items: center; gap: 0.35rem; margin-top: 0.4rem; flex-wrap: wrap; }
+.ybf-pick-tools button { border: 1px dashed rgba(128,128,128,0.5); background: transparent; color: inherit; border-radius: 999px; padding: 0.15rem 0.6rem;
+  font: inherit; font-size: 0.75rem; cursor: pointer; }
+.ybf-pick-tools button:disabled { opacity: 0.5; cursor: default; }
+.ybf-pick-hint { font-size: 0.68rem; color: var(--app-text-muted, #aaa); }
+/* 그림 캐릭터: 숨 쉬듯 위아래로, 답하면 폴짝, 불리면 흔들 */
+.ybf-img { width: 170px; height: 230px; display: block; object-fit: contain; object-position: center bottom; user-select: none;
+  filter: drop-shadow(0 6px 10px rgba(0,0,0,0.35)); transform-origin: 50% 100%; animation: ybfbob 3.2s ease-in-out infinite; }
+.ybf-img.joy { animation: ybfjump .6s ease-out 2; }
+.ybf-img.shock { animation: ybfshake .45s ease-in-out 2; }
+@keyframes ybfbob { 0%, 100% { transform: rotate(var(--tilt, 0deg)) translateY(0) scale(1, 1); } 50% { transform: rotate(var(--tilt, 0deg)) translateY(-4px) scale(0.99, 1.02); } }
+@keyframes ybfjump { 0% { transform: translateY(0) scale(1.06, 0.92); } 40% { transform: translateY(-26px) scale(0.96, 1.05); } 70% { transform: translateY(0) scale(1.05, 0.94); } 100% { transform: none; } }
+@keyframes ybfshake { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-7deg); } 75% { transform: rotate(7deg); } }
