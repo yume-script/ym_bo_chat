@@ -14,7 +14,7 @@ from flask import request, session
 
 from plugins.metadata.base import BaseMetadataProvider
 
-from . import bochat, localroom
+from . import bochat, linkprev, localroom
 
 log = logging.getLogger(__name__)
 HUB = None
@@ -26,6 +26,11 @@ def _version():
             return json.loads("{" + f.read().strip().strip("{}") + "}").get("plugin version", "")
     except (OSError, ValueError):
         return ""
+
+
+def _mentions(m, nick):
+    """글에 '@내 대화명'이 있나"""
+    return bool(nick) and ("@" + nick) in (m.get("text") or "")
 
 
 def _room_ids(cfg):
@@ -60,6 +65,10 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
          "description": "LiteLLM에 등록한 model_name (예: gpt-4o-mini, claude-sonnet 등)"},
         {"key": "BOT_NAME", "label": "도우미 이름", "type": "text", "default": "독서도우미"},
         {"key": "BOT_PROMPT", "label": "도우미 성격·지시 (비우면 기본 독서도우미)", "type": "text", "default": ""},
+        {"key": "PRESENCE", "label": "지금 접속 중 알리기", "type": "checkbox", "default": True,
+         "description": "이 서버 접속 인원·대화명을 다른 서버에 알리고 다른 서버 인원도 봅니다 (바뀔 때만, 2분에 한 번까지)."},
+        {"key": "LINK_PREVIEW", "label": "링크 미리 보기", "type": "checkbox", "default": True,
+         "description": "글 속 주소의 제목·설명을 이 서버가 읽어 와 보여 줍니다 (공개 인터넷 주소만, 그림 제외)."},
         {"key": "WRITE_ROLE", "label": "글 쓰기", "type": "select", "default": "all",
          "options": [{"value": "all", "label": "로그인한 모두"}, {"value": "admin", "label": "관리자만 (나머지는 읽기만)"}]},
         {"key": "USER_PER_MIN", "label": "사람마다 1분에 쓸 수 있는 글 수", "type": "text", "default": "6"},
@@ -132,7 +141,8 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         if not cfg.enabled:
             return {"ok": True, "enabled": False, "latest": 0, "count": 0, "rooms": {}, "preview": [], "me": user}
         seen = ctx.get("seen") if isinstance(ctx.get("seen"), dict) else {}   # {방: 읽은 마지막 번호}
-        count, rooms, latest, preview = 0, {}, {}, []
+        count, rooms, latest, preview, mention = 0, {}, {}, [], []
+        nick = bochat.get_nick(user)
         for room in _room_ids(cfg):
             msgs = hub.list(room, 0, user=user)["messages"]
             top = max([0] + [m["id"] for m in msgs])
@@ -142,19 +152,24 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
             except (TypeError, ValueError):
                 base = top
             n = sum(1 for m in msgs if not m.get("own") and m["id"] > base)
+            mention += [m for m in msgs if not m.get("own") and m["id"] > base and _mentions(m, nick)]
             rooms[room] = n
             count += n
             preview += [dict(m, _k=(m.get("at") or "", m["id"])) for m in msgs[-3:]]
         preview = sorted(preview, key=lambda m: m["_k"])[-3:]
+        mention = sorted(mention, key=lambda m: (m.get("at") or "", m["id"]))[-3:]
         return {"ok": True, "enabled": True, "latest": latest, "count": count, "rooms": rooms, "me": user,
                 "preview": [{"id": m["id"], "nick": m["nick"], "server": m["server"], "text": (("📷 " + (m["text"] or "사진")) if m.get("img") else m["text"])[:80], "room": m["room"],
-                            "room_title": _room_title(cfg, m["room"]), "bot": bool(m.get("bot"))} for m in preview]}
+                            "room_title": _room_title(cfg, m["room"]), "bot": bool(m.get("bot")), "own": bool(m.get("own")),
+                            "mention": _mentions(m, nick)} for m in preview + [x for x in mention if x not in preview]],
+                "nick": nick}
 
     def _handle(self, action_id, ctx, user, admin):
         cfg = self._cfg()
         hub = self.hub()
         if action_id == "state":
             return {"ok": True, "enabled": cfg.enabled, "rooms": [{"id": r, "title": _room_title(cfg, r), "local": r == bochat.LOCAL} for r in _room_ids(cfg)],
+                    "emojis": list(bochat.EMOJIS), "link_preview": cfg.on("LINK_PREVIEW"), "presence": cfg.on("PRESENCE"),
                     "bot": localroom.bot_name(cfg), "bot_ready": cfg.local_on and localroom.bot_ready(cfg), "admin": admin, "me": user,
                     "nick": bochat.get_nick(user), "avatar": bochat.get_profile(user).get("avatar", ""), "server": bochat.server_name(cfg), "can_write": cfg.enabled and (cfg.text("WRITE_ROLE") != "admin" or admin),
                     "max_len": cfg.num("MAX_LEN", 10, 1000), "poll": max(2, cfg.num("POLL_SEC", 2, 60) - 1), "version": _version()}
@@ -172,7 +187,7 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         if not cfg.enabled:
             return {"ok": False, "error": "관리자가 채팅을 꺼 두었습니다."}
         if action_id == "list":
-            out = hub.list(str(ctx.get("room") or ""), ctx.get("after") or 0, user=user)
+            out = hub.list(str(ctx.get("room") or ""), ctx.get("after") or 0, user=user, present=True)
             out["ok"] = True
             return out
         if action_id == "profiles":   # 글쓴이들의 작은 프로필 (사진·소개), 한 번에 6명까지
@@ -186,8 +201,16 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         if action_id == "image":   # 채팅 그림 (열쇠로)
             return {"ok": True, "image": hub.image(ctx.get("key")) or ""}
         if action_id == "send":
-            msg = hub.send(str(ctx.get("room") or ""), ctx.get("text"), user, admin, image=ctx.get("image"))
+            msg = hub.send(str(ctx.get("room") or ""), ctx.get("text"), user, admin, image=ctx.get("image"), reply=ctx.get("reply") or 0)
             return {"ok": True, "message": msg}
+        if action_id == "react":   # 공감 (이 글에 내가 고른 것 전부)
+            em = ctx.get("emojis") if isinstance(ctx.get("emojis"), list) else []
+            return {"ok": True, "id": int(ctx.get("id") or 0),
+                    "react": hub.react(str(ctx.get("room") or ""), ctx.get("id") or 0, em, user)}
+        if action_id == "preview":   # 링크 미리 보기
+            if not cfg.on("LINK_PREVIEW"):
+                return {"ok": True, "preview": None}
+            return {"ok": True, "preview": linkprev.preview(ctx.get("url"))}
         if action_id == "delete":   # 글 지우기 (내 글 / 관리자는 이 서버 사람 글) - 릴레이에서 지워 모든 서버에서 사라짐
             room = hub.delete_message(ctx.get("id") or 0, user, admin, room=str(ctx.get("room") or ""))
             return {"ok": True, "id": int(ctx.get("id") or 0), "room": room}

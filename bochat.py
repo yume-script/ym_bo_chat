@@ -48,6 +48,8 @@ DEFAULTS = {
     "BANNED_WORDS": "",
     "WRITE_ROLE": "all",
     "LOCAL_ROOM": "1",
+    "PRESENCE": "1",
+    "LINK_PREVIEW": "1",
     "LOCAL_ROOM_NAME": "",
 }
 KEEP = 200              # 방마다 기억하는 글 수
@@ -65,6 +67,17 @@ IMG_ROOM = "@img"
 IMAGE_MAX = 420 * 1024      # 채팅 그림 data: 주소 길이 (화면이 1280px JPEG로 줄여 보낸다)
 IMG_CACHE_MAX = 40 * 1024 * 1024
 _IMG_MARK = re.compile(r"\[\[img:(i[0-9a-f]{15})\]\]")
+_RE_MARK = re.compile(r"\[\[re:(\d{1,12})\]\]")     # 답장: 글 앞에 '[[re:원래 글 번호]]'
+REACT_ROOM = "@react"      # 공감: nick 칸 = '글번호|대화명@서버', text = 고른 그림글자들
+REACT_FETCH = 300
+REACT_EVERY = 10
+EMOJIS = ("👍", "❤️", "😂", "😮", "😢", "📖")
+PRESENCE_ROOM = "@presence"   # 지금 접속 중: 서버마다 한 줄 (nick 칸 = 서버의 릴레이 사용자)
+ONLINE_SEC = 30            # 이 시간 안에 채팅을 본 사람 = 접속 중
+PRESENCE_MIN = 120         # 바뀌었을 때도 이 간격보다 자주 알리지 않는다 (하루 쓰기 수 아끼기)
+PRESENCE_BEAT = 360        # 접속한 사람이 있으면 이 간격마다 '아직 있음'
+PRESENCE_TTL = 600         # 다른 서버 알림이 이보다 오래되면 없는 것으로
+PRESENCE_EVERY = 30
 _IMG_RE = re.compile(r"^data:image/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$")
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f​-‏‪-‮⁦-⁩]")
 
@@ -130,6 +143,9 @@ class Settings(dict):
     @property
     def local_on(self):
         return self.text("LOCAL_ROOM").lower() not in ("0", "false", "off", "no")
+
+    def on(self, k):
+        return self.text(k).lower() not in ("0", "false", "off", "no")
 
     def room_ok(self, room):
         return room in self.rooms or (room == LOCAL and self.local_on)
@@ -247,7 +263,10 @@ def _msg(rec, me):
     img = found.group(1) if found else ""
     if found:
         text = _IMG_MARK.sub("", text).strip()
-    return {"id": rid, "room": str(rec.get("room") or ""), "nick": clean_text(rec.get("nick"), 40) or "?",
+    rf = _RE_MARK.search(text)
+    if rf:
+        text = _RE_MARK.sub("", text).strip()
+    return {"id": rid, "re": int(rf.group(1)) if rf else 0, "room": str(rec.get("room") or ""), "nick": clean_text(rec.get("nick"), 40) or "?",
             "server": clean_text(rec.get("server"), 40), "text": text[:1000], "img": img,
             "at": str(rec.get("created_at") or ""), "src": str(rec.get("user_id") or ""), "mine": rec.get("user_id") == me}
 
@@ -266,6 +285,13 @@ class Hub:
         self.images = collections.OrderedDict()   # 그림 열쇠 → (data: 주소, 올린 릴레이 사용자)
         self.profiles = {}
         self.local = localroom.LocalRoom(data_dir, clean_text)                # (대화명, 서버) → (받은 시각, 프로필|None)
+        self.reacts = {}                  # 글 번호 → {그림글자: [누가 (대화명@서버)]}
+        self.react_recs = []              # 받은 공감 글 (지우고 다시 쓰기용)
+        self.react_at = 0.0
+        self.online = {}                  # 이 서버 사람 → (본 시각, 대화명)
+        self.remote = {}                  # 다른 서버 릴레이 사용자 → {"server", "n", "who", "t"}
+        self.pres_pub = (0.0, None)       # (알린 시각, 알린 내용)
+        self.pres_at = 0.0
         self.wake = threading.Event()
         self.thread = None
         self.error = ""
@@ -343,6 +369,14 @@ class Hub:
             active = [k for k, st in self.rooms.items() if now - st["seen"] < ACTIVE_SEC and k in cfg.rooms]
         for room in active:
             self.fetch(room)
+        try:
+            if active and now - self.react_at >= REACT_EVERY:
+                self.fetch_reacts()
+            self.publish_presence(cfg)
+            if active and now - self.pres_at >= PRESENCE_EVERY:
+                self.fetch_presence()
+        except RelayError as e:
+            log.info("ym_bo_chat 공감·접속 받기: %s", e)
         return len(active)
 
     def _loop(self):
@@ -364,14 +398,20 @@ class Hub:
             self.thread.start()
 
     # 화면이 부르는 것
-    def list(self, room, after=0, background=True, user=""):
+    def list(self, room, after=0, background=True, user="", present=False):
         cfg = self.get_cfg()
         try:
             after = int(after or 0)
         except (TypeError, ValueError):
             after = 0
+        if present and user:   # 채팅 화면을 보고 있는 사람 (접속 중)
+            with self.lock:
+                self.online[user] = (self.clock(), get_nick(user) or user)
         if room == LOCAL and cfg.local_on:   # 🏠 개인서버 방: 이 서버에만
-            return self.local.list(after, user)
+            out = self.local.list(after, user)
+            if present:
+                out["online"] = self.online_view(cfg, local=True)
+            return out
         if room not in cfg.rooms:
             room = cfg.rooms[0]
         with self.lock:
@@ -385,14 +425,149 @@ class Hub:
             self.start()
             if idle:
                 self.wake.set()
-        msgs = self.merge(room, [], "")
+        every = self.merge(room, [], "")
         nick = get_nick(user) if user else ""
-        msgs = [dict(m, own=bool(nick) and m["mine"] and m["nick"] == nick) for m in msgs if m["id"] > after]
+        me = "%s@%s" % (nick, server_name(cfg)) if nick else ""
+        msgs = [self.decorate(dict(m, own=bool(nick) and m["mine"] and m["nick"] == nick), every, me)
+                for m in every if m["id"] > after]
         with self.lock:
             err = self._room(room)["error"]
             gone = list(self._room(room)["gone"][-100:])
-        return {"room": room, "messages": msgs[-FETCH:], "error": err,
-                "gone": gone, "cleared": moderation()["cleared"].get(room, 0)}
+        out = {"room": room, "messages": msgs[-FETCH:], "error": err,
+               "gone": gone, "cleared": moderation()["cleared"].get(room, 0)}
+        if present:
+            out["online"] = self.online_view(cfg)
+            out["reacts"] = self.react_map([m["id"] for m in every[-FETCH * 2:]], me)   # 화면에 있는 글의 공감 바뀜
+        return out
+
+    # ── 답장·공감 ──
+    def decorate(self, m, every, me):
+        if m.get("re"):
+            t = next((x for x in every if x["id"] == m["re"]), None)
+            m["reply"] = localroom.reply_of(t) if t else {"id": m["re"], "missing": True}
+        m["react"] = self.react_view(m["id"], me)
+        return m
+
+    def react_view(self, mid, me):
+        with self.lock:
+            d = self.reacts.get(mid) or {}
+            return [{"e": e, "n": len(d[e]), "me": me in d[e], "who": d[e][:20]} for e in EMOJIS if d.get(e)]
+
+    def react_map(self, ids, me):
+        return {str(i): self.react_view(i, me) for i in ids}
+
+    def fetch_reacts(self):
+        cfg = self.get_cfg()
+        r = self.relay(cfg)
+        recs = r.records(REACT_ROOM, REACT_FETCH)
+        mod = moderation()
+        out = {}
+        for rec in sorted(recs, key=lambda x: x.get("id") or 0):
+            key = str(rec.get("nick") or "")
+            mid, _, who = key.partition("|")
+            if not mid.isdigit() or not who or str(rec.get("user_id") or "") in mod["blocked"]:
+                continue
+            for e in EMOJIS:
+                if e in str(rec.get("text") or ""):
+                    lst = out.setdefault(int(mid), {}).setdefault(e, [])
+                    if who not in lst:
+                        lst.append(who)
+        with self.lock:
+            self.reacts, self.react_recs, self.react_at = out, recs, self.clock()
+
+    def react(self, room, mid, emojis, user):
+        """공감 고르기: emojis = 이 글에 내가 고른 그림글자 전부 (빈 것 = 모두 지움)"""
+        cfg = self.get_cfg()
+        if not cfg.enabled or not cfg.room_ok(room):
+            raise RelayError("없는 방입니다.")
+        nick = get_nick(user)
+        if not nick:
+            raise RelayError("먼저 대화명을 정해 주세요.")
+        mid = int(mid)
+        pick = "".join(e for e in EMOJIS if e in [str(x) for x in (emojis or [])][:len(EMOJIS)])
+        if room == LOCAL:
+            if not self.local.react(mid, user, nick, [e for e in EMOJIS if e in pick]):
+                raise RelayError("글을 찾지 못했습니다.")
+            return self.local.react_of(mid, user)
+        me = "%s@%s" % (nick, server_name(cfg))
+        key = "%d|%s" % (mid, me)
+        r = self.relay(cfg)
+        if not self.react_at:
+            self.fetch_reacts()
+        old = [x for x in self.react_recs if x.get("nick") == key and x.get("user_id") == r.user_id]
+        for x in old:   # 지우고 다시 써야 다른 서버가 새로 받는다
+            try:
+                r.delete(x.get("id"))
+            except RelayError as e:
+                if e.status != 404:
+                    raise
+        rec = None
+        if pick:
+            rec = r.add({"room": REACT_ROOM, "nick": key, "text": pick, "server": server_name(cfg)})
+        with self.lock:
+            self.react_recs = [x for x in self.react_recs if x not in old] + ([rec] if rec else [])
+            d = self.reacts.setdefault(mid, {})
+            for e in EMOJIS:
+                lst = d.setdefault(e, [])
+                if e in pick and me not in lst:
+                    lst.append(me)
+                elif e not in pick and me in lst:
+                    lst.remove(me)
+        return self.react_view(mid, me)
+
+    # ── 지금 접속 중 ──
+    def _here(self):
+        now = self.clock()
+        with self.lock:
+            return sorted({nick for t, nick in self.online.values() if now - t < ONLINE_SEC})
+
+    def online_view(self, cfg, local=False):
+        here = self._here()
+        servers = [{"server": server_name(cfg), "n": len(here), "who": here[:20], "me": True}]
+        if not local and cfg.on("PRESENCE"):
+            now = time.time()
+            with self.lock:
+                for v in self.remote.values():
+                    if v["n"] > 0 and now - v["t"] < PRESENCE_TTL:
+                        servers.append(dict(v, me=False))
+        return {"total": sum(x["n"] for x in servers), "servers": servers}
+
+    def publish_presence(self, cfg):
+        """이 서버 접속 인원을 릴레이에 알린다 (바뀌었을 때·가끔만)"""
+        if not cfg.on("PRESENCE"):
+            return False
+        here = self._here()
+        sig = (len(here), tuple(here[:10]))
+        now = self.clock()
+        last_t, last_sig = self.pres_pub
+        if last_sig is None and not here:
+            return False   # 아무도 없으면 알릴 것도 없다
+        changed = sig != last_sig
+        if not ((changed and now - last_t >= PRESENCE_MIN) or (here and now - last_t >= PRESENCE_BEAT)):
+            return False
+        r = self.relay(cfg)
+        r.add({"room": PRESENCE_ROOM, "nick": r.user_id, "server": server_name(cfg),
+               "text": json.dumps({"n": len(here), "who": list(sig[1]), "t": int(time.time())}, ensure_ascii=False)},
+              unique_by=["room", "nick"])
+        self.pres_pub = (now, sig)
+        return True
+
+    def fetch_presence(self):
+        cfg = self.get_cfg()
+        r = self.relay(cfg)
+        out = {}
+        for rec in r.records(PRESENCE_ROOM, 100):
+            src = str(rec.get("user_id") or "")
+            if not src or src == r.user_id or src in moderation()["blocked"]:
+                continue
+            try:
+                d = json.loads(rec.get("text") or "{}")
+                out[src] = {"server": clean_text(rec.get("server"), 40), "n": max(0, min(999, int(d.get("n") or 0))),
+                            "who": [clean_text(w, 20) for w in (d.get("who") or [])][:10], "t": float(d.get("t") or 0)}
+            except (ValueError, TypeError, AttributeError):
+                continue
+        with self.lock:
+            self.remote, self.pres_at = out, self.clock()
 
     # ── 지우기 ──
     def delete_message(self, mid, user, admin, room=None):
@@ -458,7 +633,7 @@ class Hub:
         set_cleared(room, top)
         return {"cleared": top, "deleted": deleted}
 
-    def send(self, room, text, user, admin, image=None):
+    def send(self, room, text, user, admin, image=None, reply=0):
         cfg = self.get_cfg()
         if not cfg.enabled:
             raise RelayError("채팅이 꺼져 있습니다.")
@@ -469,7 +644,11 @@ class Hub:
         nick = get_nick(user)
         if not nick:
             raise RelayError("먼저 대화명을 정해 주세요.")
-        text = _IMG_MARK.sub("", clean_text(text, 100000)).strip()   # 손으로 쓴 표시는 뺀다
+        text = _RE_MARK.sub("", _IMG_MARK.sub("", clean_text(text, 100000))).strip()   # 손으로 쓴 표시는 뺀다
+        try:
+            reply = max(0, int(reply or 0))
+        except (TypeError, ValueError):
+            reply = 0
         limit = cfg.num("MAX_LEN", 10, 1000)
         image = str(image or "").strip()
         if image and not clean_image(image, IMAGE_MAX):
@@ -494,18 +673,18 @@ class Hub:
             if image:
                 key = "i" + secrets.token_hex(8)[:15]
                 self.local.put_image(key, image)
-            m = self.local.add(nick, server_name(cfg), text, user=user, img=key)
+            m = self.local.add(nick, server_name(cfg), text, user=user, img=key, re=reply)
             if localroom.called(cfg, text) and localroom.bot_ready(cfg):
                 self.local.summon(cfg, server_name(cfg), nick)
-            return self.local.view(m, user)
+            return self.local.show(m, user)
         key = ""
         try:
             r = self.relay(cfg)
-            body = text
+            body = ("[[re:%d]] %s" % (reply, text)).strip() if reply else text
             if image:   # 그림 먼저 올리고, 글에는 열쇠만
                 key = "i" + secrets.token_hex(8)[:15]
                 r.add({"room": IMG_ROOM, "nick": key, "text": image, "server": server_name(cfg)})
-                body = ("[[img:%s]] %s" % (key, text)).strip()
+                body = ("[[img:%s]] %s" % (key, body)).strip()
                 self._img_put(key, image, r.user_id)
             try:
                 rec = r.add({"room": room, "nick": nick, "text": body, "server": server_name(cfg)})
@@ -520,7 +699,7 @@ class Hub:
             raise
         msgs = self.merge(room, [rec] if rec else [], r.user_id)
         m = next((m for m in reversed(msgs) if rec and m["id"] == rec.get("id")), None)
-        return dict(m, own=True) if m else None
+        return self.decorate(dict(m, own=True), msgs, "%s@%s" % (nick, server_name(cfg))) if m else None
 
     # 채팅 그림 (room '@img' 글, 열쇠 = nick 칸). 받은 것은 메모리에 기억 (최대 40MB)
     def _img_put(self, key, data, src):

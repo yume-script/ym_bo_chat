@@ -27,6 +27,13 @@ DEFAULT_PROMPT = ("당신은 BookOasis 서재의 '독서도우미'입니다. 이
                   "여러 사람이 함께 대화하므로 질문한 사람의 이름을 불러 주면 좋습니다. 모르는 것은 지어내지 말고 모른다고 하세요. "
                   "답은 보통 3~6문장, 길어도 600자 안쪽으로.")
 _KEY_RE = re.compile(r"^i[0-9a-f]{15}$")
+EMOJIS = ("👍", "❤️", "😂", "😮", "😢", "📖")
+
+
+def reply_of(t):
+    """답장에 붙는 원래 글 요약"""
+    return {"id": t["id"], "nick": t["nick"], "server": t.get("server", ""), "text": (t.get("text") or "")[:80],
+            "img": bool(t.get("img")), "bot": bool(t.get("bot"))}
 
 
 def _now():
@@ -102,10 +109,12 @@ class LocalRoom:
                 "img": m.get("img", ""), "at": m.get("at", ""), "src": "bot" if m.get("bot") else "local",
                 "mine": not m.get("bot"), "own": bool(user) and m.get("user") == user, "bot": bool(m.get("bot"))}
 
-    def add(self, nick, server, text, user="", img="", bot=False):
+    def add(self, nick, server, text, user="", img="", bot=False, re=0):
         with self.lock:
             d = self._load()
             m = {"id": d["next"], "nick": nick, "server": server, "text": text, "img": img, "at": _now()}
+            if re:
+                m["re"] = int(re)
             if bot:
                 m["bot"] = True
             else:
@@ -118,12 +127,54 @@ class LocalRoom:
             self._save(d)
             return m
 
+    @staticmethod
+    def _react(m, user):
+        d = m.get("react") or {}
+        return [{"e": e, "n": len(d[e]), "me": user in d[e], "who": list(d[e].values())[:20]} for e in EMOJIS if d.get(e)]
+
+    def _full(self, m, user, every):
+        v = self.view(m, user)
+        if m.get("re"):
+            t = next((x for x in every if x["id"] == m["re"]), None)
+            v["reply"] = reply_of(self.view(t, "")) if t else {"id": m["re"], "missing": True}
+        v["react"] = self._react(m, user)
+        return v
+
+    def show(self, m, user):
+        with self.lock:
+            return self._full(m, user, self._load()["msgs"])
+
     def list(self, after, user):
         with self.lock:
             d = self._load()
-            msgs = [self.view(m, user) for m in d["msgs"] if m["id"] > d.get("cleared", 0) and m["id"] > after]
+            live = [m for m in d["msgs"] if m["id"] > d.get("cleared", 0)]
+            msgs = [self._full(m, user, d["msgs"]) for m in live if m["id"] > after]
             return {"room": LOCAL, "messages": msgs[-50:], "error": "", "gone": list(self.gone[-100:]),
-                    "cleared": d.get("cleared", 0), "typing": self.typing}
+                    "cleared": d.get("cleared", 0), "typing": self.typing,
+                    "reacts": {str(m["id"]): self._react(m, user) for m in live[-100:]}}
+
+    def react(self, mid, user, nick, emojis):
+        with self.lock:
+            d = self._load()
+            m = next((x for x in d["msgs"] if x["id"] == mid), None)
+            if not m:
+                return False
+            r = m.setdefault("react", {})
+            for e in EMOJIS:
+                who = r.setdefault(e, {})
+                if e in emojis:
+                    who[user] = nick
+                else:
+                    who.pop(user, None)
+                if not who:
+                    r.pop(e)
+            self._save(d)
+            return True
+
+    def react_of(self, mid, user):
+        with self.lock:
+            m = next((x for x in self._load()["msgs"] if x["id"] == mid), None)
+            return self._react(m, user) if m else []
 
     def all(self, user):
         with self.lock:
