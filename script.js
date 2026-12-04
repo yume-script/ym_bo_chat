@@ -338,6 +338,33 @@
   });
   document.addEventListener('visibilitychange', function () { if (!document.hidden && root.isConnected) poll(); });
 
+  // ── 화면 높이 맞추기: 채팅 전체가 모니터 한 화면에 들어오고, 글 목록만 오른쪽 스크롤 ──
+  function scroller(x) {   // 페이지를 실제로 스크롤하는 조상 (BookOasis 본문 칸 또는 창)
+    for (var p = x.parentElement; p && p !== document.body; p = p.parentElement) {
+      var o = getComputedStyle(p).overflowY;
+      if ((o === 'auto' || o === 'scroll') && p.scrollHeight > p.clientHeight + 1) return p;
+    }
+    return null;
+  }
+  function fit() {
+    if (!root.isConnected || root === container) return;
+    var sc = scroller(root), top = root.getBoundingClientRect().top + (sc ? sc.scrollTop : window.scrollY);   // 맨 위로 올렸을 때 화면 속 위치
+    var bottom = 0;   // 본문 칸 아래 여백 (칸 바깥 + 안쪽 여백)
+    if (sc) bottom = Math.max(0, window.innerHeight - sc.getBoundingClientRect().bottom) + (parseFloat(getComputedStyle(sc).paddingBottom) || 0);
+    var h = window.innerHeight - bottom - Math.max(0, Math.min(top, window.innerHeight * 0.5)) - 16;
+    var stick = listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 60;
+    root.classList.add('fit');
+    root.style.height = Math.max(380, Math.round(h)) + 'px';
+    if (stick) listEl.scrollTop = listEl.scrollHeight;
+  }
+  var fitTimer = null;
+  function onResize() {
+    if (!root.isConnected) { window.removeEventListener('resize', onResize); return; }
+    clearTimeout(fitTimer); fitTimer = setTimeout(fit, 80);
+  }
+  window.addEventListener('resize', onResize);
+  requestAnimationFrame(fit); setTimeout(fit, 400);
+
   // ── 샘플 그림 (이 플러그인이 직접 그린 SVG, 저작권 걱정 없음) → 고르면 JPEG로 바꿔 저장 ──
   var SAMPLES = (function () {
     function svg(w, h, body) { return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + w + ' ' + h + '" width="' + w + '" height="' + h + '">' + body + '</svg>'; }

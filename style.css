@@ -1,4 +1,8 @@
-.ybc { display: flex; flex-direction: column; gap: 8px; max-width: 900px; margin: 0 auto; min-height: 420px; }
+.ybc { display: flex; flex-direction: column; gap: 8px; max-width: 900px; margin: 0 auto; min-height: 420px; box-sizing: border-box; }
+/* 화면(모니터) 높이에 맞춘다: 채팅 목록만 오른쪽 스크롤로 움직이고 입력창은 늘 보인다 */
+.ybc.fit { min-height: 0; overflow-y: auto; }
+.ybc.fit > * { flex-shrink: 0; }
+.ybc.fit > .ybc-list { flex: 1 1 auto; min-height: 160px; }
 .ybc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .ybc-rooms { display: flex; gap: 6px; flex-wrap: wrap; }
 .ybc-room { border: 1px solid rgba(var(--app-panel-border-rgb, 128,128,128), 0.25); background: transparent; color: inherit;
@@ -6,7 +10,7 @@
 .ybc-room.on { background: var(--app-accent, #5b8def); border-color: transparent; color: #fff; }
 .ybc-info { font-size: 0.78rem; opacity: 0.65; }
 .ybc-note { padding: 8px 12px; border-radius: 8px; background: rgba(229, 115, 115, 0.12); color: #e57373; font-size: 0.85rem; white-space: pre-wrap; }
-.ybc-list { flex: 1; min-height: 320px; overflow-y: auto; padding: 8px; border-radius: 12px;
+.ybc-list { flex: 1; min-height: 320px; overflow-y: scroll; scrollbar-width: thin; scrollbar-color: rgba(var(--app-panel-border-rgb, 128,128,128), 0.55) transparent; padding: 8px; border-radius: 12px;
   background: rgba(var(--app-panel-rgb, 30,30,30), 0.35); display: flex; flex-direction: column; gap: 6px; }
 .ybc-empty { margin: auto; opacity: 0.6; font-size: 0.9rem; }
 .ybc-msg { max-width: 78%; align-self: flex-start; display: flex; gap: 8px; align-items: flex-start; }
@@ -95,3 +99,7 @@
 .ybc-typing::after { content: ''; display: inline-block; width: 1.2em; text-align: left; animation: ybc-dots 1.2s steps(4) infinite; }
 @keyframes ybc-dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }
 .ybc-room.local { border-style: dashed; }
+.ybc-list::-webkit-scrollbar { width: 10px; }
+.ybc-list::-webkit-scrollbar-track { background: transparent; }
+.ybc-list::-webkit-scrollbar-thumb { background: rgba(var(--app-panel-border-rgb, 128,128,128), 0.55); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+.ybc-list::-webkit-scrollbar-thumb:hover { background-color: rgba(var(--app-panel-border-rgb, 128,128,128), 0.8); }
