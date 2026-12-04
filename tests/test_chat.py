@@ -775,6 +775,32 @@ def test_home_widget_files():
     assert "#ym_reading-mate-mascot" in fl and "z-index:1000000" in fl   # 3D 서재 도우미 마스코트(z 999999)에 가리지 않게
 
 
+def test_stale_fetch_keeps_newer_messages(relay):
+    """늦게 끝난 받기가, 그 사이 다른 받기로 들어온 새 글을 '지운 글'로 여기지 않는다"""
+    pb, _ = fakecore.setup(relay.url, nick="비서버", RELAY_USER_ID="sb", RELAY_SECRET_TOKEN="x")
+    hub = pb.hub()
+    hub.start = lambda: None
+    relay.users["o"] = "t"
+    relay.add("o", {"room": "전체", "nick": "철수", "text": "먼저", "server": "b.net"})
+    hub.fetch("전체")
+    real = hub.relay
+    def slow(cfg):
+        r = real(cfg)
+        def records(room, limit=None):
+            old = type(r).records(r, room)            # 이 받기가 본 것 (새 글 전)
+            relay.add("o", {"room": "전체", "nick": "영희", "text": "새 글", "server": "b.net"})
+            hub.relay = real
+            hub.fetch("전체")                         # 그 사이 다른 받기가 먼저 끝나 새 글을 넣음
+            return old
+        r.records = records
+        return r
+    hub.relay = slow
+    hub.fetch("전체")
+    hub.relay = real
+    msgs = fakecore.act(pb, "list", {"room": "전체"})["messages"]
+    assert [m["text"] for m in msgs] == ["먼저", "새 글"]
+
+
 def test_home_and_float(relay):
     p, mod = make(relay)
     # 떠 있는 창: 기본으로 켜짐, 감시(unread)가 알려 주면 float_js로 받는다
@@ -853,3 +879,24 @@ def test_live2d_bundled_libs_and_data(relay):
     assert os.listdir(os.path.join(ROOT, "live2d", "haru", "sounds"))
     assert os.path.exists(os.path.join(ROOT, "live2d", "akari", "akari.4096", "texture_00.png"))
     assert y._live2d_json("ren", "meta.json")["hidden"] and "ren" not in [m for m, _ in y.live2d_models()]
+
+
+def test_live2d_per_user_choice(relay):
+    p, mod = make(relay)
+    ch = fakecore.act(p, "characters")["characters"]
+    assert ch["mine"] == "" and ch["default"] == "hiyori" and ch["default_name"].startswith("히요리")
+    assert [x["id"] for x in ch["list"]][:2] == ["hiyori", "akari"]
+    r = fakecore.act(p, "live2d_set", {"model": "mao"})
+    assert r["ok"] and r["live2d"]["model"] == "mao" and r["characters"]["mine"] == "mao"
+    assert fakecore.act(p, "float_js")["live2d"]["model"] == "mao"
+    assert not fakecore.act(p, "live2d_set", {"model": "ren"})["ok"]          # 숨긴 모델
+    assert not fakecore.act(p, "live2d_set", {"model": "../x"})["ok"]
+    # 다른 사람은 기본값 그대로
+    fakecore.SESSION.update(username="kim", role="user", user_id=2)
+    assert fakecore.act(p, "float_js")["live2d"]["model"] == "hiyori"
+    assert fakecore.act(p, "live2d_set", {"model": "off"})["live2d"] is None
+    assert fakecore.act(p, "float_js")["live2d"] is None
+    fakecore.SESSION.update(username="admin", role="admin", user_id=1)
+    assert fakecore.act(p, "float_js")["live2d"]["model"] == "mao"
+    r = fakecore.act(p, "live2d_set", {"model": ""})   # 기본값으로 돌아가기
+    assert r["live2d"]["model"] == "hiyori" and r["characters"]["mine"] == ""

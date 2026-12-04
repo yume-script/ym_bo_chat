@@ -345,6 +345,8 @@ class Hub:
         cfg = self.get_cfg()
         try:
             r = self.relay(cfg)
+            with self.lock:
+                known = {m["id"] for m in self._room(room)["msgs"]}
             recs = r.records(room)
             self.merge(room, recs, r.user_id)
             got = set()
@@ -355,7 +357,8 @@ class Hub:
                     pass
             with self.lock:   # 받은 범위 안에서 빠진 글 = 쓴 서버가 지운 글
                 lo = min(got) if len(got) >= FETCH else 0
-                self._forget(room, [m["id"] for m in self._room(room)["msgs"] if m["id"] >= lo and m["id"] not in got])
+                # 받기 시작한 뒤에 들어온 글(다른 받기가 먼저 끝난 것)은 이 결과로 지우지 않는다
+                self._forget(room, [m["id"] for m in self._room(room)["msgs"] if m["id"] >= lo and m["id"] not in got and m["id"] in known])
             with self.lock:
                 self._room(room).update(at=self.clock(), error="")
             self.error, self.fail_at = "", 0.0

@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import re
+import threading
 
 from flask import request, session
 
@@ -47,6 +48,7 @@ def _room_title(cfg, room):
     return room
 
 
+_PREF_LOCK = threading.Lock()
 LIVE2D_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "live2d")
 _ID_RE = re.compile(r"^[a-z0-9_]{1,24}$")
 
@@ -82,9 +84,39 @@ def _live2d_files(m3):
     return [f for f in files if isinstance(f, str) and f and ".." not in f.replace("\\", "/").split("/")]
 
 
-def live2d_info(cfg):
+PREF_FILE = "live2d_pref.json"   # 사람마다 고른 캐릭터 {계정: 모델 | "off"}
+
+
+def live2d_pref(user):
+    return str(bochat._load(PREF_FILE, {}).get(user) or "") if user else ""
+
+
+def set_live2d_pref(user, model):
+    """'' = 관리자 기본값 따르기, 'off' = 📚 단추만, 그 밖에는 목록에 있는 모델만"""
+    model = str(model or "")
+    if model not in ("", "off") and model not in [m for m, _ in live2d_models()]:
+        raise ValueError("없는 캐릭터입니다.")
+    with _PREF_LOCK:
+        d = bochat._load(PREF_FILE, {})
+        if model:
+            d[user] = model
+        else:
+            d.pop(user, None)
+        bochat._save(PREF_FILE, d)
+    return model
+
+
+def live2d_choice(cfg, user):
+    """이 사람이 볼 캐릭터: 고른 것이 있으면 그것, 없으면 관리자 기본값"""
+    mine = live2d_pref(user)
+    if mine == "off" or (mine and mine in [m for m, _ in live2d_models()]):
+        return mine
+    return cfg.text("LIVE2D")
+
+
+def live2d_info(cfg, user=""):
     """떠 있는 창의 캐릭터 (끄면 None). ver는 파일이 바뀌면 바뀌어 브라우저 캐시를 새로 받게 한다"""
-    model = cfg.text("LIVE2D")
+    model = live2d_choice(cfg, user)
     if not _ID_RE.match(model):
         return None
     meta, m3 = _live2d_json(model, "meta.json"), _live2d_json(model, "model3.json")
@@ -270,6 +302,13 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
                             "mention": _mentions(m, nick)} for m in preview + [x for x in mention if x not in preview]],
                 "nick": nick, "float": cfg.on("FLOAT")}
 
+    def _characters(self, cfg, user):
+        """캐릭터 고르기 목록: 기본값(관리자) + 모델들 + 끄기, 지금 고른 것"""
+        names = dict(live2d_models())
+        default = cfg.text("LIVE2D")
+        return {"mine": live2d_pref(user), "default": default, "default_name": names.get(default, "끄기"),
+                "list": [{"id": m, "name": n} for m, n in live2d_models()]}
+
     def _home(self, hub, cfg, user):
         """홈 위젯: 지금 접속 중 (모든 서버) + 최근 채팅에서 나눈 책 6권 (같은 책은 한 번, 내 서재에 있으면 표시)"""
         if not cfg.enabled:
@@ -318,12 +357,23 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
                 with open(os.path.join(bochat.PLUGIN_DIR, name), encoding="utf-8") as f:
                     out[k] = f.read()
             try:
-                out["live2d"] = live2d_info(cfg)
+                out["live2d"] = live2d_info(cfg, user)
             except Exception as e:   # 캐릭터를 못 읽어도 창은 뜬다 (📚 단추)
                 log.warning("[ym_bo_chat] Live2D 정보를 읽지 못함: %s", e)
                 out["live2d"] = None
             out["float"] = cfg.on("FLOAT")
+            out["characters"] = self._characters(cfg, user)
             return out
+        if action_id == "characters":   # 캐릭터 고르기 목록
+            return {"ok": True, "characters": self._characters(cfg, user)}
+        if action_id == "live2d_set":   # 내 캐릭터 고르기 ('' = 기본값, 'off' = 📚 단추만)
+            if not user:
+                return {"ok": False, "error": "로그인해야 고를 수 있습니다."}
+            try:
+                set_live2d_pref(user, ctx.get("model"))
+            except ValueError as e:
+                return {"ok": False, "error": str(e)}
+            return {"ok": True, "live2d": live2d_info(cfg, user), "characters": self._characters(cfg, user)}
         if action_id == "live2d_lib":   # 그리는 라이브러리 (Cubism Core·pixi.js·pixi-live2d-display)
             return live2d_lib(ctx.get("name"))
         if action_id == "live2d_file":   # 📚 도우미 캐릭터 파일 (model.json에 적힌 것만)
