@@ -107,6 +107,35 @@ class FakeRelay:
         self.server.server_close()
 
 
+class FakeGateway:
+    """BookOasis 플러그인 DB 게이트웨이 흉내 (sqlite, ? 자리표시자)"""
+    def __init__(self):
+        import sqlite3
+        self.db = sqlite3.connect(":memory:", check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript("""
+            CREATE TABLE books (id INTEGER PRIMARY KEY, library_id INTEGER, title TEXT, series_name TEXT, author TEXT,
+              isbn TEXT, publisher TEXT, release_date TEXT, summary TEXT, cover_image TEXT, is_deleted INTEGER DEFAULT 0,
+              title_alias TEXT, series_alias TEXT);
+            CREATE TABLE user_category_permissions (user_id INTEGER, library_id INTEGER, has_access INTEGER);
+        """)
+
+    def add(self, **kw):
+        cols = ",".join(kw)
+        cur = self.db.execute("INSERT INTO books (%s) VALUES (%s)" % (cols, ",".join("?" * len(kw))), list(kw.values()))
+        return cur.lastrowid
+
+    def fetch_all(self, q, params=()):
+        return [dict(r) for r in self.db.execute(q, tuple(params)).fetchall()]
+
+    def fetch_one(self, q, params=()):
+        r = self.db.execute(q, tuple(params)).fetchone()
+        return dict(r) if r else None
+
+
+GATEWAY = FakeGateway()
+
+
 def install_stubs():
     flask = types.ModuleType("flask")
     flask.session = SESSION
@@ -120,6 +149,9 @@ def install_stubs():
         def get_plugin_config(self, db_type, default=None):
             return dict(PLUGIN_CONFIG.get(self.id) or (default or {}))
 
+        def get_db_gateway(self, db_type):
+            return GATEWAY
+
     base.BaseMetadataProvider = BaseMetadataProvider
     pkgs = {"plugins": types.ModuleType("plugins"), "plugins.metadata": types.ModuleType("plugins.metadata")}
     pkgs["plugins"].__path__ = []
@@ -132,7 +164,9 @@ def setup(relay_url, nick="관리자", **cfg):
     tmp = tempfile.mkdtemp(prefix="ybc_")
     os.environ["YM_BO_CHAT_DATA_DIR"] = tmp
     SESSION.clear()
-    SESSION.update(username="admin", role="admin")
+    global GATEWAY
+    GATEWAY = FakeGateway()
+    SESSION.update(username="admin", role="admin", user_id=1)
     REQUEST.headers = {}
     PLUGIN_CONFIG.clear()
     PLUGIN_CONFIG["ym_bo_chat"] = dict({"RELAY_URL": relay_url, "SERVER_NAME": "테스트서버"}, **cfg)
