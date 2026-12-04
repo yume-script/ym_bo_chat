@@ -67,3 +67,5 @@
 .ybc-smp-bn .ybc-smp { border-radius: 8px; }
 .ybc-smp-bn .ybc-smp img { width: 150px; height: 50px; }
 .ybc-smp:hover { border-color: var(--app-accent, #5b8def); }
+.ybc-clean { opacity: 0.75; border-style: dashed; }
+.ybc-clean:hover { opacity: 1; }

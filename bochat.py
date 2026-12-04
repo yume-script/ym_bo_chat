@@ -247,7 +247,7 @@ class Hub:
         return r
 
     def _room(self, room):
-        return self.rooms.setdefault(room, {"msgs": [], "seen": 0.0, "at": 0.0, "error": ""})
+        return self.rooms.setdefault(room, {"msgs": [], "seen": 0.0, "at": 0.0, "error": "", "gone": []})
 
     def merge(self, room, recs, me):
         mod = moderation()
@@ -261,7 +261,17 @@ class Hub:
                     have.add(m["id"])
             st["msgs"].sort(key=lambda m: m["id"])
             del st["msgs"][:-KEEP]
-            return [m for m in st["msgs"] if str(m["id"]) not in mod["hidden"] and m["src"] not in mod["blocked"]]
+            cut = mod["cleared"].get(room, 0)
+            return [m for m in st["msgs"] if m["id"] > cut and str(m["id"]) not in mod["hidden"] and m["src"] not in mod["blocked"]]
+
+    def _forget(self, room, ids):
+        """릴레이에서 지워진 글을 잊고, 화면이 지우게 gone에 남긴다 (lock 안에서)"""
+        st = self._room(room)
+        ids = set(ids)
+        if not ids:
+            return
+        st["msgs"] = [m for m in st["msgs"] if m["id"] not in ids]
+        st["gone"] = (st["gone"] + sorted(ids))[-500:]
 
     def fetch(self, room):
         """한 방을 지금 받아 온다 (백그라운드 스레드나 처음 볼 때)"""
@@ -270,6 +280,15 @@ class Hub:
             r = self.relay(cfg)
             recs = r.records(room)
             self.merge(room, recs, r.user_id)
+            got = set()
+            for rec in recs:
+                try:
+                    got.add(int(rec.get("id")))
+                except (TypeError, ValueError):
+                    pass
+            with self.lock:   # 받은 범위 안에서 빠진 글 = 쓴 서버가 지운 글
+                lo = min(got) if len(got) >= FETCH else 0
+                self._forget(room, [m["id"] for m in self._room(room)["msgs"] if m["id"] >= lo and m["id"] not in got])
             with self.lock:
                 self._room(room).update(at=self.clock(), error="")
             self.error, self.fail_at = "", 0.0
@@ -332,7 +351,59 @@ class Hub:
             after = 0
         with self.lock:
             err = self._room(room)["error"]
-        return {"room": room, "messages": [m for m in msgs if m["id"] > after][-FETCH:], "error": err}
+            gone = list(self._room(room)["gone"][-100:])
+        return {"room": room, "messages": [m for m in msgs if m["id"] > after][-FETCH:], "error": err,
+                "gone": gone, "cleared": moderation()["cleared"].get(room, 0)}
+
+    # ── 지우기 ──
+    def delete_message(self, mid, user, admin):
+        """이 서버에서 쓴 글을 릴레이에서 지운다 (모든 서버에서 사라짐). 본인 글, 관리자는 이 서버의 누구 글이든."""
+        mid = int(mid)
+        with self.lock:
+            found = next(((room, m) for room, st in self.rooms.items() for m in st["msgs"] if m["id"] == mid), None)
+        if not found:
+            raise RelayError("지울 글을 찾지 못했습니다 (화면을 새로 고쳐 보세요).")
+        room, m = found
+        if not m["mine"]:
+            raise RelayError("다른 서버에서 쓴 글은 지울 수 없습니다 (관리자는 숨기기만 할 수 있어요).")
+        if not admin and m["nick"] != get_nick(user):
+            raise RelayError("내가 쓴 글만 지울 수 있습니다.")
+        r = self.relay(self.get_cfg())
+        try:
+            r.delete(mid)
+        except RelayError as e:
+            if e.status not in (404,):   # 이미 지워졌으면 그대로 잊는다
+                raise
+        with self.lock:
+            self._forget(room, [mid])
+        return room
+
+    def clear_room(self, room, delete_own=False):
+        """방청소: 이 서버 화면에서 지금까지의 글을 지운다. delete_own이면 이 서버가 쓴 글을 릴레이에서도 지운다."""
+        cfg = self.get_cfg()
+        if room not in cfg.rooms:
+            raise RelayError("없는 방입니다.")
+        self.fetch(room)
+        deleted = 0
+        if delete_own:
+            r = self.relay(cfg)
+            for _ in range(10):   # 한 번에 200개씩, 최대 2000개
+                own = [x for x in r.records(room, limit=200) if x.get("user_id") == r.user_id and x.get("room") == room]
+                if not own:
+                    break
+                for x in own:
+                    try:
+                        r.delete(x["id"])
+                        deleted += 1
+                    except RelayError as e:
+                        if e.status != 404:
+                            raise
+                with self.lock:
+                    self._forget(room, [int(x["id"]) for x in own])
+        with self.lock:
+            top = max([m["id"] for m in self._room(room)["msgs"]] + [moderation()["cleared"].get(room, 0)])
+        set_cleared(room, top)
+        return {"cleared": top, "deleted": deleted}
 
     def send(self, room, text, user, admin):
         cfg = self.get_cfg()
@@ -538,7 +609,24 @@ _MOD_LOCK = threading.Lock()
 
 def moderation():
     m = _load("moderation.json", {})
-    return {"hidden": set(str(x) for x in m.get("hidden") or []), "blocked": set(str(x) for x in m.get("blocked") or [])}
+    cleared = {}
+    for k, v in (m.get("cleared") or {}).items():
+        try:
+            cleared[str(k)] = int(v)
+        except (TypeError, ValueError):
+            pass
+    return {"hidden": set(str(x) for x in m.get("hidden") or []), "blocked": set(str(x) for x in m.get("blocked") or []),
+            "cleared": cleared}
+
+
+def set_cleared(room, mid):
+    """방청소한 위치: 이 번호까지는 이 서버 화면에 안 보인다"""
+    with _MOD_LOCK:
+        m = _load("moderation.json", {})
+        c = dict(m.get("cleared") or {})
+        c[str(room)] = max(int(mid), int(c.get(str(room)) or 0))
+        m["cleared"] = c
+        _save("moderation.json", m)
 
 
 def moderate(kind, value, on=True):

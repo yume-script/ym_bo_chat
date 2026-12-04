@@ -97,7 +97,8 @@ class FakeRelay:
 
     def add(self, uid, vals):
         row = dict({"room": "", "nick": "", "text": "", "server": ""}, **vals)
-        row.update(id=max([r["id"] for r in self.rows] or [0]) + 1, user_id=uid, created_at="2026-12-04 01:02:03")
+        self.next_id = getattr(self, "next_id", 0) + 1   # 릴레이처럼 AUTOINCREMENT (지운 번호를 다시 쓰지 않음)
+        row.update(id=self.next_id, user_id=uid, created_at="2026-12-04 01:02:03")
         self.rows.append(row)
         return dict(row)
 
