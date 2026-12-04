@@ -23,3 +23,4 @@
 .ybw-btns { display: flex; gap: 0.4rem; flex-wrap: wrap; }
 .ybw-open, .ybw-float { border: 0; border-radius: 999px; padding: 0.4rem 1rem; cursor: pointer; background: var(--app-accent, #5b8def); color: #fff; font: inherit; font-size: 0.82rem; }
 .ybw-float { background: linear-gradient(135deg, #f6d365, #fda085); color: #3a2410; font-weight: 600; }
+.ybw-fstat { font-size: 0.75rem; color: #e57373; }

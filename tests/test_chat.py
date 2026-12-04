@@ -767,6 +767,7 @@ def test_home_widget_files():
     js = open(os.path.join(ROOT, "dashboard.js"), encoding="utf-8").read()
     assert "ybw-books" in html and "ybw-online" in html and "ybw-float" in html
     assert "'home'" in js and "openBookDetail" in js and "innerHTML" not in js
+    assert "ensureFloat" in js and "__ybcHomeCard" in js and "ybw-fstat" in html   # 홈 위젯이 바로 📚 창을 띄우고, 못 띄우면 까닭을 보인다
     fl = open(os.path.join(ROOT, "float.js"), encoding="utf-8").read()
     fh = open(os.path.join(ROOT, "float.html"), encoding="utf-8").read()
     assert "ybf-fab" in fh and "ybw-input" in fh and "ybw-bot" in fh
@@ -779,7 +780,7 @@ def test_home_and_float(relay):
     # 떠 있는 창: 기본으로 켜짐, 감시(unread)가 알려 주면 float_js로 받는다
     assert fakecore.act(p, "unread", {})["float"] is True
     f = fakecore.act(p, "float_js")
-    assert f["ok"] and "__ybcFloat" in f["js"] and "ybf-fab" in f["html"] and ".ybf-fab" in f["css"]
+    assert f["ok"] and "__ybcFloat" in f["js"] and "ybf-fab" in f["html"] and ".ybf-fab" in f["css"] and f["float"] is True
     # 홈: 나눈 책 없음
     h = fakecore.act(p, "home")
     assert h["ok"] and h["enabled"] and h["books"] == [] and h["float"] and h["online"]["total"] >= 0
