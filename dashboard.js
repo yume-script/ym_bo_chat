@@ -4,6 +4,7 @@
 (function () {
   var card = shadowRoot.querySelector('.ybw');
   if (!card) return;
+  window.__ybcHomeCard = card;   // 떠 있는 창: 홈 위젯이 보이면 홈 화면 (채팅 탭이 숨어서 남아 있어도 창을 숨기지 않게)
   var $ = function (s) { return card.querySelector(s); };
   var booksEl = $('.ybw-books'), countEl = $('.ybw-count'), onlineEl = $('.ybw-online'), floatBtn = $('.ybw-float');
   function call(action, ctx) {
@@ -46,6 +47,7 @@
     onlineEl.appendChild(document.createTextNode(on.total ? ' 채팅 중 ' + on.total + '명' + (on.servers.length > 1 ? ' · 서버 ' + on.servers.length + '곳' : '') : ' 지금은 조용해요'));
     onlineEl.title = on.servers.map(function (s) { return s.server + ': ' + s.n + '명' + (s.who && s.who.length ? ' (' + s.who.join(', ') + ')' : ''); }).join('\n');
     floatBtn.hidden = !r.float;
+    showFloat(r);
     if (r.float) floatBtn.textContent = r.bot_ready ? '📚 ' + r.bot + '와 대화' : '📚 작은 창으로 대화';
     booksEl.textContent = '';
     if (!r.books || !r.books.length) { empty('아직 나눈 책이 없어요. 채팅에서 📕 단추로 읽은 책을 나눠 보세요!'); return; }
@@ -55,12 +57,29 @@
   $('.ybw-open').addEventListener('click', function () {
     if (typeof window.selectCategory === 'function') window.selectCategory('plugin_' + pluginId);
   });
-  floatBtn.addEventListener('click', function () {   // 떠 있는 📚 창 열기 (아직 안 떴으면 지금 띄운다)
-    if (window.__ybcFloat) { window.__ybcFloat.open(); return; }
-    call('float_js').then(function (f) {
-      if (f.ok && f.js && !window.__ybcFloat) new Function('pluginId', 'html', 'css', 'live2d', f.js)(pluginId, f.html || '', f.css || '', f.live2d || null);
-      if (window.__ybcFloat) window.__ybcFloat.open();
-    }).catch(function () {});
+  // 떠 있는 📚 창: 홈 위젯이 바로 띄운다 (새 글 감시를 기다리지 않음). 못 띄우면 위젯에 까닭을 보인다
+  var fstat = $('.ybw-fstat');
+  function fnote(t) { fstat.hidden = !t; fstat.textContent = t || ''; if (t && window.console) console.warn('[BO 채팅] ' + t); }
+  function ensureFloat() {
+    if (window.__ybcFloat) return Promise.resolve(window.__ybcFloat);
+    if (window.__ybcFloatLoading) return window.__ybcFloatLoading;
+    window.__ybcFloatLoading = call('float_js').then(function (f) {
+      if (!f.ok || !f.js) throw new Error(f.error || '창 파일을 받지 못했습니다');
+      if (!window.__ybcFloat) new Function('pluginId', 'html', 'css', 'live2d', f.js)(pluginId, f.html || '', f.css || '', f.live2d || null);
+      if (!window.__ybcFloat) throw new Error('창을 만들지 못했습니다');
+      return window.__ybcFloat;
+    }).finally(function () { window.__ybcFloatLoading = null; });
+    return window.__ybcFloatLoading;
+  }
+  function showFloat(r) {
+    if (!r.float) { fnote(''); return; }
+    ensureFloat().then(function (f) {
+      fnote('');
+      setTimeout(function () { var why = f.why && f.why(); if (why && card.isConnected) fnote('📚 독서도우미 창이 보이지 않습니다: ' + why); }, 2500);
+    }).catch(function (e) { fnote('📚 독서도우미 창을 띄우지 못했습니다: ' + (e && e.message || e)); });
+  }
+  floatBtn.addEventListener('click', function () {
+    ensureFloat().then(function (f) { f.open(); }).catch(function (e) { fnote('📚 독서도우미 창을 띄우지 못했습니다: ' + (e && e.message || e)); });
   });
   function badge(r, count) {
     if (!card.isConnected) return;

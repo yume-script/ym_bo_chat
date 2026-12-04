@@ -61,7 +61,7 @@
   }
   var floatAsked = false;
   function loadFloat() {   // 떠 있는 📚 독서도우미·채팅 창 (관리자가 켜 두었을 때 한 번)
-    if (floatAsked || window.__ybcFloat) return;
+    if (floatAsked || window.__ybcFloat || window.__ybcFloatLoading) return;
     floatAsked = true;
     call('float_js').then(function (f) {
       if (f.ok && f.js && !window.__ybcFloat) new Function('pluginId', 'html', 'css', 'live2d', f.js)(pluginId, f.html || '', f.css || '', f.live2d || null);

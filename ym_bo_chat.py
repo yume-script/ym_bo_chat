@@ -317,7 +317,12 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
             for k, name in (("js", "float.js"), ("html", "float.html"), ("css", "float.css")):
                 with open(os.path.join(bochat.PLUGIN_DIR, name), encoding="utf-8") as f:
                     out[k] = f.read()
-            out["live2d"] = live2d_info(cfg)
+            try:
+                out["live2d"] = live2d_info(cfg)
+            except Exception as e:   # 캐릭터를 못 읽어도 창은 뜬다 (📚 단추)
+                log.warning("[ym_bo_chat] Live2D 정보를 읽지 못함: %s", e)
+                out["live2d"] = None
+            out["float"] = cfg.on("FLOAT")
             return out
         if action_id == "live2d_lib":   # 그리는 라이브러리 (Cubism Core·pixi.js·pixi-live2d-display)
             return live2d_lib(ctx.get("name"))

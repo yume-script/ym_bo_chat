@@ -136,7 +136,14 @@
   }
   function close() { card.hidden = true; fab.classList.remove('on'); clearTimeout(timer); }
   avatar.addEventListener('click', function () { if (card.hidden) { open(); if (L2D) L2D.act('joy'); } else close(); });
+  function homeVisible() {   // BO 채팅 홈 위젯이 보이면 홈 화면이다 (채팅 탭이 DOM에 남아 있어도 안 보는 중)
+    var w = window.__ybcHomeCard;
+    if (!w || !w.isConnected) return false;
+    var r = w.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
   function chatVisible() {   // 채팅 탭을 보고 있으면 숨는다 (같은 대화가 두 번 보이지 않게)
+    if (homeVisible()) return false;
     var c = document.querySelector('.ybc');
     if (!c || !c.isConnected || c.offsetParent === null) return false;
     var r = c.getBoundingClientRect();
@@ -182,7 +189,8 @@
     if (bot) L2D.act('joy', bot.text);
     else if (ask) L2D.act('shock', '📣 ' + ask.nick + '님이 불렀어요: ' + ask.text);
   }
-  window.__ybcFloat = { open: open, close: close, live2d: function () { return L2D; } };
+  window.__ybcFloat = { open: open, close: close, live2d: function () { return L2D; },
+    why: function () { return host.isConnected ? (host.style.display === 'none' ? '채팅 탭이 보인다고 판단해 숨김' : '') : '화면에서 지워짐'; } };
   if (window.__ybcWatch) { window.__ybcWatch.onChange(badge); window.__ybcWatch.refresh(); }
 
   function start() { call('state').then(function (r) {
