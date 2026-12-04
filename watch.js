@@ -64,7 +64,7 @@
     if (floatAsked || window.__ybcFloat) return;
     floatAsked = true;
     call('float_js').then(function (f) {
-      if (f.ok && f.js && !window.__ybcFloat) new Function('pluginId', 'html', 'css', f.js)(pluginId, f.html || '', f.css || '');
+      if (f.ok && f.js && !window.__ybcFloat) new Function('pluginId', 'html', 'css', 'live2d', f.js)(pluginId, f.html || '', f.css || '', f.live2d || null);
     }).catch(function () { floatAsked = false; });
   }
   function emit() { listeners.forEach(function (f) { try { f(last, count); } catch (e) { /* 무시 */ } }); }

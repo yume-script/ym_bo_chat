@@ -6,6 +6,8 @@
 - 글쓴이 이름 = BookOasis 로그인 이름. 관리자는 이 서버 화면에서 글 숨기기·서버 차단.
 - 데이터(릴레이 사용자·숨김/차단 목록): <BookOasis>/plugins/data/ym_bo_chat/
 """
+import base64
+import hashlib
 import json
 import logging
 import os
@@ -44,6 +46,51 @@ def _room_title(cfg, room):
     return room
 
 
+LIVE2D_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "live2d")
+LIVE2D_MODELS = ("akari", "hijiki")
+
+
+def _live2d_manifest(model):
+    if model not in LIVE2D_MODELS:
+        return None
+    try:
+        with open(os.path.join(LIVE2D_DIR, model, "model.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _live2d_files(man):
+    files = [man.get("moc"), man.get("texture"), man.get("physics")]
+    files += list((man.get("motions") or {}).values()) + list((man.get("expressions") or {}).values())
+    return [f for f in files if f]
+
+
+def live2d_info(cfg):
+    """떠 있는 창의 캐릭터 (끄면 None). ver는 파일이 바뀌면 바뀌어 브라우저 캐시를 새로 받게 한다"""
+    model = cfg.text("LIVE2D")
+    man = _live2d_manifest(model)
+    if not man:
+        return None
+    sig = []
+    for f in _live2d_files(man):
+        try:
+            st = os.stat(os.path.join(LIVE2D_DIR, model, f))
+            sig.append("%s:%d" % (f, st.st_size))
+        except OSError:
+            return None
+    ver = hashlib.md5(("%s|%s|%s" % (_version(), model, ",".join(sig))).encode("utf-8")).hexdigest()[:12]
+    return {"model": model, "ver": ver, "manifest": man}
+
+
+def live2d_file(model, path):
+    man = _live2d_manifest(str(model or ""))
+    if not man or path not in _live2d_files(man):
+        return {"ok": False, "error": "없는 파일입니다."}
+    with open(os.path.join(LIVE2D_DIR, model, path), "rb") as f:
+        return {"ok": True, "b64": base64.b64encode(f.read()).decode("ascii")}
+
+
 class YmBoChatMetadataProvider(BaseMetadataProvider):
     id = "ym_bo_chat"
     name = "BO 채팅 (서버끼리 채팅)"
@@ -71,6 +118,9 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
          "description": "글 속 주소의 제목·설명을 이 서버가 읽어 와 보여 줍니다 (공개 인터넷 주소만, 그림 제외)."},
         {"key": "FLOAT", "label": "떠 있는 📚 독서도우미·채팅 창", "type": "checkbox", "default": True,
          "description": "오른쪽 아래 📚 단추로 어느 메뉴에서든 🏠 방(독서도우미)·전체 방에서 바로 대화합니다. 채팅 탭을 볼 때는 숨습니다."},
+        {"key": "LIVE2D", "label": "📚 도우미 캐릭터 (Live2D)", "type": "select", "default": "akari",
+         "options": [{"value": "akari", "label": "아카리"}, {"value": "hijiki", "label": "히지키 (고양이)"}, {"value": "off", "label": "끄기 (📚 단추만)"}],
+         "description": "떠 있는 창의 📚 단추 대신 움직이는 캐릭터를 띄웁니다. 그리는 라이브러리는 Live2D 공식·jsDelivr에서 받습니다. 모델: Live2D Inc. 샘플 (Live2D 무상 제공 머티리얼 사용 허락 계약)."},
         {"key": "WRITE_ROLE", "label": "글 쓰기", "type": "select", "default": "all",
          "options": [{"value": "all", "label": "로그인한 모두"}, {"value": "admin", "label": "관리자만 (나머지는 읽기만)"}]},
         {"key": "USER_PER_MIN", "label": "사람마다 1분에 쓸 수 있는 글 수", "type": "text", "default": "6"},
@@ -230,7 +280,10 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
             for k, name in (("js", "float.js"), ("html", "float.html"), ("css", "float.css")):
                 with open(os.path.join(bochat.PLUGIN_DIR, name), encoding="utf-8") as f:
                     out[k] = f.read()
+            out["live2d"] = live2d_info(cfg)
             return out
+        if action_id == "live2d_file":   # 📚 도우미 캐릭터 파일 (model.json에 적힌 것만)
+            return live2d_file(ctx.get("model"), ctx.get("path"))
         if action_id == "home":   # 홈 위젯: 지금 접속 중 + 채팅에서 나눈 책
             return self._home(hub, cfg, user)
         if action_id == "unread":   # 방마다 새 글 수 (seen 뒤로, 내가 쓴 것 빼고) + 미리 보기

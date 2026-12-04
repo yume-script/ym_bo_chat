@@ -44,3 +44,11 @@
 .ybw-bot { border: 1px solid rgba(128,128,128,0.35); background: transparent; border-radius: 8px; cursor: pointer; padding: 0 0.45rem; }
 .ybw-send { border: 0; border-radius: 8px; padding: 0 0.8rem; cursor: pointer; background: var(--app-accent, #5b8def); color: #fff; font: inherit; font-size: 0.8rem; }
 .ybw-send:disabled, .ybw-input:disabled { opacity: 0.5; cursor: default; }
+.ybf-avatar { position: relative; width: 170px; height: 230px; cursor: pointer; margin: -10px -12px -18px 0; }
+.ybf-l2d { width: 170px; height: 230px; display: block; filter: drop-shadow(0 6px 10px rgba(0,0,0,0.35)); }
+.ybf-avatar .ybf-badge { top: 18px; right: 22px; }
+.ybf-say { position: absolute; right: 130px; top: 24px; width: max-content; max-width: 230px; padding: 0.45rem 0.7rem; border-radius: 12px 12px 2px 12px; font-size: 0.8rem; line-height: 1.4;
+  background: var(--app-bg-card, #1e1e2e); color: var(--app-text-primary, #eee); border: 1px solid rgba(253,160,133,0.6); box-shadow: 0 6px 18px rgba(0,0,0,0.35);
+  white-space: normal; word-break: keep-all; overflow-wrap: anywhere; pointer-events: none; animation: ybfpop .2s ease-out; }
+@keyframes ybfpop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+:host(.l2d) .ybf-panel { height: min(520px, calc(100vh - 290px)); }

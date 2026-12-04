@@ -799,3 +799,24 @@ def test_home_and_float(relay):
     assert fakecore.act(p2, "unread", {})["float"] is False and fakecore.act(p2, "home")["float"] is False
     p3, _ = make(relay, CHAT_ENABLED=False)
     assert fakecore.act(p3, "home") == {"ok": True, "enabled": False}
+
+
+def test_live2d_character(relay):
+    import base64
+    p, mod = make(relay)
+    f = fakecore.act(p, "float_js")
+    l2 = f["live2d"]
+    assert l2["model"] == "akari" and len(l2["ver"]) == 12 and l2["manifest"]["motions"]["Joy"].endswith(".motion3.json")
+    got = fakecore.act(p, "live2d_file", {"model": "akari", "path": l2["manifest"]["texture"]})
+    assert got["ok"] and base64.b64decode(got["b64"])[:8] == b"\x89PNG\r\n\x1a\n"
+    for bad in ({"model": "akari", "path": "../../ym_bo_chat.py"}, {"model": "akari", "path": "model.json"},
+                {"model": "../akari", "path": "texture.png"}, {"model": "x", "path": "texture.png"}):
+        assert not fakecore.act(p, "live2d_file", bad)["ok"]
+    for m in mod.ym_bo_chat.LIVE2D_MODELS:   # 모든 모델의 파일이 다 있다
+        man = mod.ym_bo_chat._live2d_manifest(m)
+        for path in mod.ym_bo_chat._live2d_files(man):
+            assert os.path.exists(os.path.join(ROOT, "live2d", m, path)), (m, path)
+    p2, _ = make(relay, LIVE2D="hijiki")
+    assert fakecore.act(p2, "float_js")["live2d"]["model"] == "hijiki"
+    p3, _ = make(relay, LIVE2D="off")
+    assert fakecore.act(p3, "float_js")["live2d"] is None
