@@ -3,11 +3,26 @@
     <div class="ybc-rooms" role="tablist"></div>
     <div class="ybc-info"></div>
   </div>
-  <form class="ybc-nick" hidden autocomplete="off">
-    <span class="ybc-nick-label">다른 서버 사람들에게 보일 대화명</span>
-    <input class="ybc-nick-input" maxlength="20" placeholder="대화명 (2~20자)">
-    <button type="submit">정하기</button>
-    <button type="button" class="ybc-nick-cancel" hidden>취소</button>
+  <form class="ybc-prof" hidden autocomplete="off">
+    <div class="ybc-prof-banner" title="배경 그림 바꾸기"><span>배경 그림 (눌러서 고르기)</span></div>
+    <div class="ybc-prof-row">
+      <div class="ybc-prof-avatar ybc-av" title="프로필 사진 바꾸기"></div>
+      <div class="ybc-prof-fields">
+        <label>대화명 <input class="ybc-prof-nick" maxlength="20" placeholder="다른 서버 사람들에게 보일 이름 (2~20자)"></label>
+        <label>소개 <textarea class="ybc-prof-bio" rows="2" maxlength="150" placeholder="한 줄 소개 (선택)"></textarea></label>
+        <div class="ybc-prof-tools">
+          <button type="button" class="ybc-prof-noav">사진 지우기</button>
+          <button type="button" class="ybc-prof-nobn">배경 지우기</button>
+          <span class="ybc-prof-hint"></span>
+        </div>
+      </div>
+    </div>
+    <div class="ybc-prof-btns">
+      <button type="submit" class="ybc-prof-save">저장</button>
+      <button type="button" class="ybc-prof-cancel">취소</button>
+    </div>
+    <input type="file" class="ybc-file-av" accept="image/*" hidden>
+    <input type="file" class="ybc-file-bn" accept="image/*" hidden>
   </form>
   <div class="ybc-note" hidden></div>
   <div class="ybc-list" aria-live="polite"><div class="ybc-empty">채팅을 불러오는 중...</div></div>
@@ -16,4 +31,13 @@
     <button type="submit" class="ybc-send">보내기</button>
   </form>
   <div class="ybc-admin" hidden></div>
+  <div class="ybc-card-back" hidden>
+    <div class="ybc-card" role="dialog" aria-modal="true">
+      <div class="ybc-card-banner"></div>
+      <div class="ybc-card-av ybc-av"></div>
+      <div class="ybc-card-name"></div>
+      <div class="ybc-card-bio"></div>
+      <button type="button" class="ybc-card-close">닫기</button>
+    </div>
+  </div>
 </div>

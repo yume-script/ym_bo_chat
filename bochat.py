@@ -47,6 +47,12 @@ ACTIVE_SEC = 90         # 이 시간 안에 누가 본 방만 받아 온다
 TIMEOUT = 8
 BACKOFF = 30            # 릴레이 실패 뒤 쉬는 시간
 UA = "BookOasis-ym_bo_chat"
+PROFILE_ROOM = "@profile"
+PROFILE_TTL = 600
+BIO_MAX = 150
+AVATAR_MAX = 48 * 1024      # data: 주소 길이 (화면이 128px JPEG로 줄여 보낸다)
+BANNER_MAX = 160 * 1024     # 900x300 JPEG
+_IMG_RE = re.compile(r"^data:image/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$")
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f​-‏‪-‮⁦-⁩]")
 
 
@@ -103,7 +109,7 @@ class Settings(dict):
     def rooms(self):
         out = []
         for r in re.split(r"[,\n]+", self.text("ROOMS")):
-            r = clean_text(r, 20)
+            r = clean_text(r, 20).lstrip("@")   # '@'로 시작하는 방은 프로필 같은 내부용
             if r and r not in out:
                 out.append(r)
         return out[:8] or ["전체"]
@@ -187,8 +193,19 @@ class Relay:
                                                 "filter_value": room, "order_by": "id", "order_dir": "desc", "limit": limit})
         return d.get("records") or []
 
-    def add(self, values):
-        return self._call("POST", "records", body={"user_id": self.user_id, "secret_token": self.token, "values": values}).get("record") or {}
+    def add(self, values, unique_by=None):
+        body = {"user_id": self.user_id, "secret_token": self.token, "values": values}
+        if unique_by:
+            body["unique_by"] = unique_by
+        return self._call("POST", "records", body=body).get("record") or {}
+
+    def find(self, field, value, limit=20):
+        d = self._call("GET", "records", query={"user_id": self.user_id, "secret_token": self.token, "filter_field": field,
+                                                "filter_value": value, "order_by": "id", "order_dir": "desc", "limit": limit})
+        return d.get("records") or []
+
+    def delete(self, rid):
+        return self._call("DELETE", "records/%d" % int(rid), body={"user_id": self.user_id, "secret_token": self.token})
 
 
 # ── 채팅 ──
@@ -213,6 +230,7 @@ class Hub:
         self.rooms = {}                   # 방 → {"msgs": [...], "seen": 시각, "at": 받은 시각, "error": ""}
         self.sent = {}                    # 사람 → [보낸 시각…]
         self.verified = None              # (주소, plugin_id, user_id) 확인됨
+        self.profiles = {}                # (대화명, 서버) → (받은 시각, 프로필|None)
         self.wake = threading.Event()
         self.thread = None
         self.error = ""
@@ -355,6 +373,56 @@ class Hub:
         msgs = self.merge(room, [rec] if rec else [], r.user_id)
         return next((m for m in reversed(msgs) if rec and m["id"] == rec.get("id")), None)
 
+    # 프로필 (릴레이에 room='@profile' 글 하나로, 대화명마다)
+    def publish_profile(self, user, old_nick=""):
+        cfg = self.get_cfg()
+        nick, prof = get_nick(user), get_profile(user)
+        if not nick:
+            raise RelayError("먼저 대화명을 정해 주세요.")
+        r = self.relay(cfg)
+        body = json.dumps({"v": 1, "bio": prof.get("bio", ""), "avatar": prof.get("avatar", ""), "banner": prof.get("banner", "")},
+                          ensure_ascii=False, separators=(",", ":"))
+        rec = r.add({"room": PROFILE_ROOM, "nick": nick, "text": body, "server": server_name(cfg)}, unique_by=["room", "nick"])
+        if old_nick and old_nick != nick:   # 옛 대화명의 프로필은 지운다
+            try:
+                for old in r.find("nick", old_nick):
+                    if old.get("room") == PROFILE_ROOM and old.get("user_id") == r.user_id:
+                        r.delete(old["id"])
+            except RelayError:
+                pass
+        with self.lock:
+            self.profiles.pop((old_nick, server_name(cfg)), None)
+            self.profiles[(nick, server_name(cfg))] = (self.clock(), _profile_from(rec))
+        return rec
+
+    def profile(self, nick, server, full=False):
+        """다른 사람(다른 서버 포함)의 프로필. 10분 동안 기억한다. 없으면 None."""
+        nick, server = clean_text(nick, 40), clean_text(server, 80)
+        key = (nick, server)
+        now = self.clock()
+        with self.lock:
+            hit = self.profiles.get(key)
+        if not hit or now - hit[0] > PROFILE_TTL:
+            found = None
+            try:
+                for rec in self.relay(self.get_cfg()).find("nick", nick):
+                    if rec.get("room") == PROFILE_ROOM and rec.get("server") == server:
+                        found = _profile_from(rec)
+                        break
+            except RelayError:
+                if hit:
+                    found = hit[1]
+                else:
+                    return None
+            with self.lock:
+                self.profiles[key] = hit = (now, found)
+                if len(self.profiles) > 2000:
+                    self.profiles.clear()
+        p = hit[1]
+        if not p or p.get("src") in moderation()["blocked"]:
+            return None
+        return p if full else {k: v for k, v in p.items() if k != "banner"}
+
     def status(self):
         cfg = self.get_cfg()
         uid, _tok = identity(cfg)
@@ -416,6 +484,52 @@ def server_name(cfg):
     if name and name != "BookOasis":
         return clean_text(name, 40)
     return _load("host.json", {}).get("host") or "BookOasis"
+
+
+def clean_image(v, limit):
+    """그림은 data:image/(png|jpeg|webp|gif);base64 만 (SVG·주소는 받지 않는다)"""
+    v = str(v or "").strip()
+    return v if v and len(v) <= limit and _IMG_RE.match(v) else ""
+
+
+def _profile_from(rec):
+    if not rec:
+        return None
+    try:
+        d = json.loads(rec.get("text") or "{}")
+    except ValueError:
+        d = {}
+    if not isinstance(d, dict):
+        d = {}
+    return {"nick": clean_text(rec.get("nick"), 40), "server": clean_text(rec.get("server"), 80),
+            "bio": clean_text(d.get("bio"), BIO_MAX), "avatar": clean_image(d.get("avatar"), AVATAR_MAX),
+            "banner": clean_image(d.get("banner"), BANNER_MAX), "src": str(rec.get("user_id") or "")}
+
+
+def get_profile(user):
+    p = _load("profiles.json", {}).get(str(user))
+    return p if isinstance(p, dict) else {}
+
+
+def set_profile(user, bio=None, avatar=None, banner=None):
+    """None이면 그대로, ''이면 지우기"""
+    with _NICK_LOCK:
+        allp = _load("profiles.json", {})
+        p = dict(allp.get(str(user)) or {})
+        if bio is not None:
+            p["bio"] = clean_text(bio, 1000)
+            if len(p["bio"]) > BIO_MAX:
+                raise RelayError("소개는 %d자까지 쓸 수 있습니다." % BIO_MAX)
+        for k, v, lim in (("avatar", avatar, AVATAR_MAX), ("banner", banner, BANNER_MAX)):
+            if v is None:
+                continue
+            img = clean_image(v, lim)
+            if v and not img:
+                raise RelayError("그림이 너무 크거나 쓸 수 없는 형식입니다 (PNG·JPEG·WebP·GIF).")
+            p[k] = img
+        allp[str(user)] = p
+        _save("profiles.json", allp)
+    return p
 
 
 # ── 관리자: 이 서버 화면에서만 숨기기·차단 ──

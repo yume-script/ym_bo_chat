@@ -64,10 +64,26 @@ class FakeRelay:
                         return self._send(400, {"success": False, "message": "등록되지 않은 필드입니다"})
                     if relay.daily_limit is not None and sum(r["user_id"] == uid for r in relay.rows) >= relay.daily_limit:
                         return self._send(429, {"success": False, "message": "일일 쓰기 한도(%d건)를 초과했습니다." % relay.daily_limit})
+                    for row in relay.rows:   # unique_by: 같은 사용자 + 같은 값이면 고친다
+                        ub = body.get("unique_by") or []
+                        if ub and row["user_id"] == uid and all(row.get(k) == vals.get(k) for k in ub):
+                            row.update(vals)
+                            return self._send(200, {"success": True, "record": dict(row), "updated": True})
                     return self._send(200, {"success": True, "record": relay.add(uid, vals), "updated": False})
                 rows = [r for r in relay.rows if not q.get("filter_field") or str(r.get(q["filter_field"])) == q.get("filter_value")]
                 rows.sort(key=lambda r: r["id"], reverse=q.get("order_dir") == "desc")
                 return self._send(200, {"success": True, "records": rows[:int(q.get("limit") or 50)]})
+
+            def do_DELETE(self):
+                u = urllib.parse.urlparse(self.path)
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                relay.calls.append(("DELETE", u.path, {}, body))
+                rid = int(u.path.rsplit("/", 1)[-1])
+                row = next((r for r in relay.rows if r["id"] == rid), None)
+                if not row or relay.users.get(body.get("user_id")) != body.get("secret_token") or row["user_id"] != body.get("user_id"):
+                    return self._send(403, {"success": False, "message": "삭제 권한이 없습니다."})
+                relay.rows.remove(row)
+                return self._send(200, {"success": True})
 
             def do_GET(self):
                 self._route("GET")
@@ -81,7 +97,7 @@ class FakeRelay:
 
     def add(self, uid, vals):
         row = dict({"room": "", "nick": "", "text": "", "server": ""}, **vals)
-        row.update(id=len(self.rows) + 1, user_id=uid, created_at="2026-12-04 01:02:03")
+        row.update(id=max([r["id"] for r in self.rows] or [0]) + 1, user_id=uid, created_at="2026-12-04 01:02:03")
         self.rows.append(row)
         return dict(row)
 

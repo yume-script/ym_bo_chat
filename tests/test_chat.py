@@ -196,3 +196,66 @@ def test_nick_and_server_name(relay):
     assert fakecore.act(p, "state")["server"] == "books.zeeps.net"
     fakecore.PLUGIN_CONFIG["ym_bo_chat"]["SERVER_NAME"] = "우리집 서재"
     assert fakecore.act(p, "state")["server"] == "우리집 서재"
+
+
+AV = "data:image/jpeg;base64," + "A" * 400
+BN = "data:image/png;base64," + "B" * 4000
+
+
+def test_profile_publish_and_read_from_other_server(relay):
+    p, mod = fakecore.setup(relay.url, nick="", SERVER_NAME="books.zeeps.net")
+    r = fakecore.act(p, "profile_save", {"nick": "유메미루", "bio": "책 좋아해요", "avatar": AV, "banner": BN})
+    assert r["ok"] and r["warning"] == "" and r["nick"] == "유메미루" and r["avatar"] == AV
+    me = fakecore.act(p, "me")
+    assert me["bio"] == "책 좋아해요" and me["banner"] == BN and me["server"] == "books.zeeps.net"
+    assert fakecore.act(p, "state")["avatar"] == AV
+    # 릴레이에는 room '@profile' 글 하나 (다시 저장해도 하나)
+    fakecore.act(p, "profile_save", {"nick": "유메미루", "bio": "고침"})
+    profs = [x for x in relay.rows if x["room"] == "@profile"]
+    assert len(profs) == 1 and json.loads(profs[0]["text"])["bio"] == "고침" and json.loads(profs[0]["text"])["avatar"] == AV
+    # 프로필 글은 채팅방에 안 나온다, '@'로 시작하는 방 이름은 못 만든다
+    assert fakecore.act(p, "list", {"room": "전체"})["messages"] == []
+    fakecore.PLUGIN_CONFIG["ym_bo_chat"]["ROOMS"] = "@profile"
+    assert fakecore.act(p, "state")["rooms"] == ["profile"]
+    fakecore.PLUGIN_CONFIG["ym_bo_chat"]["ROOMS"] = "전체"
+    # 다른 서버(B)에서 본다: 작은 프로필은 배경 없이, 카드는 배경까지
+    pb, modb = fakecore.setup(relay.url, nick="비서버", SERVER_NAME="b.example.org")
+    small = fakecore.act(pb, "profiles", {"who": [["유메미루", "books.zeeps.net"], ["없는사람", "x.net"]]})["profiles"]
+    assert small["유메미루@books.zeeps.net"]["avatar"] == AV and "banner" not in small["유메미루@books.zeeps.net"]
+    assert small["없는사람@x.net"] is None
+    card = fakecore.act(pb, "profile", {"nick": "유메미루", "server": "books.zeeps.net"})["profile"]
+    assert card["bio"] == "고침" and card["banner"] == BN
+    n = len(relay.calls)
+    fakecore.act(pb, "profiles", {"who": [["유메미루", "books.zeeps.net"]]})
+    assert len(relay.calls) == n   # 10분 동안 기억
+    # 차단한 서버의 프로필은 안 보인다
+    src = card["src"]
+    fakecore.act(pb, "block", {"src": src})
+    assert fakecore.act(pb, "profile", {"nick": "유메미루", "server": "books.zeeps.net"})["profile"] is None
+
+
+def test_profile_nick_change_removes_old_and_rejects_bad_images(relay):
+    p, mod = fakecore.setup(relay.url, nick="", SERVER_NAME="a.net")
+    fakecore.act(p, "profile_save", {"nick": "옛이름", "avatar": AV})
+    fakecore.act(p, "profile_save", {"nick": "새이름"})
+    names = [x["nick"] for x in relay.rows if x["room"] == "@profile"]
+    assert names == ["새이름"]
+    assert fakecore.act(p, "me")["avatar"] == AV   # 사진은 그대로
+    for bad in ("data:image/svg+xml;base64,PHN2Zz4=", "https://evil/x.png", "data:image/png;base64,<script>",
+                "data:image/jpeg;base64," + "A" * 60000):
+        assert "그림" in fakecore.act(p, "profile_save", {"avatar": bad})["error"]
+    assert "150자" in fakecore.act(p, "profile_save", {"bio": "가" * 151})["error"]
+    assert fakecore.act(p, "profile_save", {"avatar": ""})["avatar"] == ""   # 지우기
+    # 다른 서버가 릴레이에 이상한 그림을 넣어도 걸러진다
+    relay.users["evil"] = "t"
+    relay.add("evil", {"room": "@profile", "nick": "나쁜", "server": "evil.net",
+                       "text": json.dumps({"avatar": "javascript:alert(1)", "banner": "data:image/svg+xml;base64,AA", "bio": "x"})})
+    card = fakecore.act(p, "profile", {"nick": "나쁜", "server": "evil.net"})["profile"]
+    assert card["avatar"] == "" and card["banner"] == "" and card["bio"] == "x"
+
+
+def test_profile_saved_locally_when_relay_down(relay):
+    p, _ = fakecore.setup("http://127.0.0.1:9", nick="")
+    r = fakecore.act(p, "profile_save", {"nick": "혼자", "bio": "hi"})
+    assert r["ok"] and "다른 서버에 알리지 못했" in r["warning"]
+    assert fakecore.act(p, "me")["bio"] == "hi"

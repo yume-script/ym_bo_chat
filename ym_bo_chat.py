@@ -87,21 +87,46 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         except bochat.RelayError as e:
             return {"success": True, "r": {"ok": False, "error": str(e)}}
 
+    def _save_profile(self, hub, user, ctx):
+        old = bochat.get_nick(user)
+        nick = bochat.set_nick(user, ctx.get("nick")) if ctx.get("nick") is not None or not old else old
+        p = bochat.set_profile(user, bio=ctx.get("bio"), avatar=ctx.get("avatar"), banner=ctx.get("banner"))
+        warn = ""
+        if self._cfg().enabled:
+            try:   # 다른 서버도 보게 릴레이에 올린다 (실패해도 이 서버에는 저장됨)
+                hub.publish_profile(user, old_nick=old)
+            except bochat.RelayError as e:
+                warn = "이 서버에는 저장했지만 다른 서버에 알리지 못했습니다: %s" % e
+        return {"ok": True, "nick": nick, "bio": p.get("bio", ""), "avatar": p.get("avatar", ""),
+                "banner": p.get("banner", ""), "warning": warn}
+
     def _handle(self, action_id, ctx, user, admin):
         cfg = self._cfg()
         hub = self.hub()
         if action_id == "state":
             return {"ok": True, "enabled": cfg.enabled, "rooms": cfg.rooms, "admin": admin, "me": user,
-                    "nick": bochat.get_nick(user), "server": bochat.server_name(cfg), "can_write": cfg.enabled and (cfg.text("WRITE_ROLE") != "admin" or admin),
+                    "nick": bochat.get_nick(user), "avatar": bochat.get_profile(user).get("avatar", ""), "server": bochat.server_name(cfg), "can_write": cfg.enabled and (cfg.text("WRITE_ROLE") != "admin" or admin),
                     "max_len": cfg.num("MAX_LEN", 10, 1000), "poll": max(2, cfg.num("POLL_SEC", 2, 60) - 1), "version": _version()}
-        if action_id == "nick":   # 내 대화명 정하기
-            return {"ok": True, "nick": bochat.set_nick(user, ctx.get("nick"))}
+        if action_id in ("nick", "profile_save"):   # 내 대화명·프로필 저장 (그림은 화면이 줄여서 data: 주소로)
+            return self._save_profile(hub, user, ctx)
+        if action_id == "me":   # 내 프로필 (고치기 화면)
+            p = bochat.get_profile(user)
+            return {"ok": True, "nick": bochat.get_nick(user), "avatar": bochat.get_profile(user).get("avatar", ""), "server": bochat.server_name(cfg), "bio": p.get("bio", ""),
+                    "avatar": p.get("avatar", ""), "banner": p.get("banner", ""), "bio_max": bochat.BIO_MAX}
         if not cfg.enabled:
             return {"ok": False, "error": "관리자가 채팅을 꺼 두었습니다."}
         if action_id == "list":
             out = hub.list(str(ctx.get("room") or ""), ctx.get("after") or 0)
             out["ok"] = True
             return out
+        if action_id == "profiles":   # 글쓴이들의 작은 프로필 (사진·소개), 한 번에 6명까지
+            out = {}
+            for who in (ctx.get("who") or [])[:6]:
+                if isinstance(who, (list, tuple)) and len(who) == 2:
+                    out["%s@%s" % (who[0], who[1])] = hub.profile(who[0], who[1])
+            return {"ok": True, "profiles": out}
+        if action_id == "profile":   # 프로필 카드 (배경 그림 포함)
+            return {"ok": True, "profile": hub.profile(ctx.get("nick"), ctx.get("server"), full=True)}
         if action_id == "send":
             msg = hub.send(str(ctx.get("room") or ""), ctx.get("text"), user, admin)
             return {"ok": True, "message": msg}
