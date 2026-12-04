@@ -11,11 +11,18 @@
         <label>대화명 <input class="ybc-prof-nick" maxlength="20" placeholder="다른 서버 사람들에게 보일 이름 (2~20자)"></label>
         <label>소개 <textarea class="ybc-prof-bio" rows="2" maxlength="150" placeholder="한 줄 소개 (선택)"></textarea></label>
         <div class="ybc-prof-tools">
+          <button type="button" class="ybc-prof-samples">샘플에서 고르기</button>
           <button type="button" class="ybc-prof-noav">사진 지우기</button>
           <button type="button" class="ybc-prof-nobn">배경 지우기</button>
           <span class="ybc-prof-hint"></span>
         </div>
       </div>
+    </div>
+    <div class="ybc-samples" hidden>
+      <div class="ybc-smp-title">프로필 사진</div>
+      <div class="ybc-smp-av"></div>
+      <div class="ybc-smp-title">배경</div>
+      <div class="ybc-smp-bn"></div>
     </div>
     <div class="ybc-prof-btns">
       <button type="submit" class="ybc-prof-save">저장</button>

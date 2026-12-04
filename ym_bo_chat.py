@@ -53,6 +53,12 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         {"key": "RELAY_SECRET_TOKEN", "label": "이 서버의 릴레이 비밀 토큰 (비우면 자동)", "type": "password", "default": ""},
     ]
     category_tab = {"title": "채팅", "icon": "fa-solid fa-comments", "order": 70, "sessions": "all"}
+    # 홈 위젯: 새 글 수·미리 보기 + 왼쪽 메뉴 '채팅'에 새 글 배지를 다는 감시를 켠다 (다른 메뉴로 옮겨도 계속)
+    home_widget = {"title": "BO 채팅", "subtitle": "다른 서버 사람들과의 채팅 새 글", "icon": "fa-solid fa-comments",
+                   "order": 96, "limit": 1, "sessions": "all", "layout": "grid", "size": 1}
+
+    def get_dashboard_data(self, db_type, limit=10):
+        return {"success": True, "items": [{"widget_type": "ym_bo_chat"}]}
 
     def search(self, db_type, query):
         return []
@@ -100,6 +106,27 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         return {"ok": True, "nick": nick, "bio": p.get("bio", ""), "avatar": p.get("avatar", ""),
                 "banner": p.get("banner", ""), "warning": warn}
 
+    def _unread(self, hub, cfg, user, ctx):
+        if not cfg.enabled:
+            return {"ok": True, "enabled": False, "latest": 0, "count": 0, "rooms": {}, "preview": [], "me": user}
+        try:
+            after = int(ctx.get("after") or 0)
+        except (TypeError, ValueError):
+            after = 0
+        nick = bochat.get_nick(user)
+        latest, count, rooms, preview = 0, 0, {}, []
+        for room in cfg.rooms:
+            msgs = hub.list(room, 0)["messages"]
+            others = [m for m in msgs if not (m["mine"] and m["nick"] == nick)]
+            n = sum(1 for m in others if m["id"] > after)
+            rooms[room] = n
+            count += n
+            latest = max([latest] + [m["id"] for m in msgs])
+            preview += msgs[-3:]
+        preview = sorted(preview, key=lambda m: m["id"])[-3:]
+        return {"ok": True, "enabled": True, "latest": latest, "count": count, "rooms": rooms, "me": user,
+                "preview": [{"id": m["id"], "nick": m["nick"], "server": m["server"], "text": m["text"][:80], "room": m["room"]} for m in preview]}
+
     def _handle(self, action_id, ctx, user, admin):
         cfg = self._cfg()
         hub = self.hub()
@@ -107,6 +134,11 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
             return {"ok": True, "enabled": cfg.enabled, "rooms": cfg.rooms, "admin": admin, "me": user,
                     "nick": bochat.get_nick(user), "avatar": bochat.get_profile(user).get("avatar", ""), "server": bochat.server_name(cfg), "can_write": cfg.enabled and (cfg.text("WRITE_ROLE") != "admin" or admin),
                     "max_len": cfg.num("MAX_LEN", 10, 1000), "poll": max(2, cfg.num("POLL_SEC", 2, 60) - 1), "version": _version()}
+        if action_id == "watch_js":   # 새 글 배지 감시 (홈 위젯·채팅 탭이 한 번 켠다)
+            with open(os.path.join(bochat.PLUGIN_DIR, "watch.js"), encoding="utf-8") as f:
+                return {"ok": True, "js": f.read()}
+        if action_id == "unread":   # 새 글 수 (after 뒤로, 내가 쓴 것 빼고) + 미리 보기
+            return self._unread(hub, cfg, user, ctx)
         if action_id in ("nick", "profile_save"):   # 내 대화명·프로필 저장 (그림은 화면이 줄여서 data: 주소로)
             return self._save_profile(hub, user, ctx)
         if action_id == "me":   # 내 프로필 (고치기 화면)

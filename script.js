@@ -139,6 +139,20 @@
     msgs.forEach(function (m) { draw(m); if (!sent && m.id > last) last = m.id; });
     if (stick || msgs.some(function (m) { return m.mine; })) listEl.scrollTop = listEl.scrollHeight;
     loadProfiles();
+    markSeen();
+  }
+  function markSeen() {   // 보고 있으면 왼쪽 메뉴의 새 글 배지를 지운다
+    if (!document.hidden && root.isConnected && window.__ybcWatch) {
+      var top = 0;
+      listEl.querySelectorAll('.ybc-msg').forEach(function (x) { top = Math.max(top, +x.dataset.id || 0); });
+      window.__ybcWatch.seen(top);
+    }
+  }
+  // 새 글 배지 감시 켜기 (이미 켜져 있으면 그대로)
+  if (!window.__ybcWatch) {
+    call('watch_js').then(function (r) {
+      if (r.ok && r.js && !window.__ybcWatch) { new Function('pluginId', r.js)(pluginId); markSeen(); }
+    }).catch(function () {});
   }
   function poll() {
     clearTimeout(timer);
@@ -151,6 +165,7 @@
       if (r.error) { note(r.error); noteEl.dataset.relay = '1'; }
       else if (noteEl.dataset.relay) { note(''); delete noteEl.dataset.relay; }   // 릴레이가 다시 되면 지운다
       show(r.messages);
+      markSeen();
     }).catch(function (e) { note('채팅을 받지 못했습니다: ' + e.message); })
       .finally(function () { busy = false; if (root.isConnected) timer = setTimeout(poll, (S && S.poll || 3) * 1000); });
   }
@@ -178,6 +193,124 @@
   });
   document.addEventListener('visibilitychange', function () { if (!document.hidden && root.isConnected) poll(); });
 
+  // ── 샘플 그림 (이 플러그인이 직접 그린 SVG, 저작권 걱정 없음) → 고르면 JPEG로 바꿔 저장 ──
+  var SAMPLES = (function () {
+    function svg(w, h, body) { return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + w + ' ' + h + '" width="' + w + '" height="' + h + '">' + body + '</svg>'; }
+    function eye(x, y, r) { r = r || 4.5; return '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="#2b2b2b"/><circle cx="' + (x + r / 3) + '" cy="' + (y - r / 3) + '" r="' + (r / 3) + '" fill="#fff"/>'; }
+    var EYES = eye(40, 56) + eye(60, 56);
+    var CHEEK = '<ellipse cx="31" cy="66" rx="6" ry="3.5" fill="#f49ab0" opacity=".6"/><ellipse cx="69" cy="66" rx="6" ry="3.5" fill="#f49ab0" opacity=".6"/>';
+    var SMILE = '<path d="M44 67 q3 4 6 0 q3 4 6 0" stroke="#2b2b2b" stroke-width="2" fill="none" stroke-linecap="round"/>';
+    var BODY = function (c) { return '<ellipse cx="50" cy="112" rx="40" ry="26" fill="' + c + '"/>'; };
+    function av(bg, body) { return svg(100, 100, '<rect width="100" height="100" fill="' + bg + '"/>' + body); }
+    var avatars = [
+      // 고양이
+      av('#cfe3f5', BODY('#9aa5b1') + '<path d="M22 46 L26 14 L46 32Z" fill="#9aa5b1"/><path d="M78 46 L74 14 L54 32Z" fill="#9aa5b1"/>' +
+        '<path d="M27 38 L29 21 L40 31Z" fill="#f4b6c2"/><path d="M73 38 L71 21 L60 31Z" fill="#f4b6c2"/><circle cx="50" cy="57" r="29" fill="#b8c2cc"/>' +
+        EYES + CHEEK + '<path d="M47 62 h6 l-3 3z" fill="#e57f95"/>' + SMILE +
+        '<path d="M22 60 h12 M22 65 l12 -2 M78 60 h-12 M78 65 l-12 -2" stroke="#6b7580" stroke-width="1.3"/>'),
+      // 토끼
+      av('#ffe3ec', BODY('#ffffff') + '<ellipse cx="38" cy="22" rx="8" ry="22" fill="#fff"/><ellipse cx="62" cy="22" rx="8" ry="22" fill="#fff"/>' +
+        '<ellipse cx="38" cy="24" rx="4" ry="15" fill="#f7b7c8"/><ellipse cx="62" cy="24" rx="4" ry="15" fill="#f7b7c8"/><circle cx="50" cy="58" r="28" fill="#fff"/>' +
+        EYES + CHEEK + '<ellipse cx="50" cy="63" rx="2.6" ry="2" fill="#e57f95"/>' + SMILE),
+      // 곰
+      av('#ffe9c7', BODY('#a0703e') + '<circle cx="25" cy="33" r="11" fill="#a0703e"/><circle cx="75" cy="33" r="11" fill="#a0703e"/>' +
+        '<circle cx="25" cy="33" r="5.5" fill="#d9a675"/><circle cx="75" cy="33" r="5.5" fill="#d9a675"/><circle cx="50" cy="57" r="30" fill="#b07a45"/>' +
+        '<ellipse cx="50" cy="67" rx="13" ry="10" fill="#e8c9a0"/>' + EYES + '<ellipse cx="50" cy="63" rx="4" ry="3" fill="#3a2a1a"/>' + SMILE),
+      // 강아지
+      av('#d8f0d2', BODY('#e9c08f') + '<circle cx="50" cy="56" r="29" fill="#f2d3a7"/><ellipse cx="24" cy="54" rx="9" ry="19" fill="#9c6b3f" transform="rotate(18 24 54)"/>' +
+        '<ellipse cx="76" cy="54" rx="9" ry="19" fill="#9c6b3f" transform="rotate(-18 76 54)"/><ellipse cx="60" cy="52" rx="8" ry="7" fill="#c89462" opacity=".7"/>' +
+        EYES + CHEEK + '<ellipse cx="50" cy="63" rx="4.5" ry="3.2" fill="#3a2a1a"/>' + SMILE),
+      // 여우
+      av('#fde2cf', BODY('#f0883e') + '<path d="M22 44 L24 12 L44 30Z" fill="#f0883e"/><path d="M78 44 L76 12 L56 30Z" fill="#f0883e"/>' +
+        '<path d="M27 36 L28 20 L38 29Z" fill="#3a2a1a"/><path d="M73 36 L72 20 L62 29Z" fill="#3a2a1a"/><circle cx="50" cy="56" r="29" fill="#f0883e"/>' +
+        '<path d="M21 58 Q50 98 79 58 Q66 72 50 72 Q34 72 21 58Z" fill="#fff"/>' + EYES + '<ellipse cx="50" cy="65" rx="3.4" ry="2.6" fill="#2b2b2b"/>'),
+      // 판다
+      av('#e3f2e1', BODY('#2b2b2b') + '<circle cx="26" cy="32" r="10" fill="#2b2b2b"/><circle cx="74" cy="32" r="10" fill="#2b2b2b"/><circle cx="50" cy="57" r="30" fill="#fff"/>' +
+        '<ellipse cx="39" cy="56" rx="8" ry="10" fill="#2b2b2b" transform="rotate(25 39 56)"/><ellipse cx="61" cy="56" rx="8" ry="10" fill="#2b2b2b" transform="rotate(-25 61 56)"/>' +
+        '<circle cx="40" cy="55" r="3.2" fill="#fff"/><circle cx="60" cy="55" r="3.2" fill="#fff"/><ellipse cx="50" cy="66" rx="4" ry="3" fill="#2b2b2b"/>' + SMILE.replace('67', '70').replace('67', '70') + CHEEK),
+      // 부엉이 (안경)
+      av('#e8defa', BODY('#8d6e63') + '<path d="M24 34 L28 18 L38 30Z M76 34 L72 18 L62 30Z" fill="#6d4c41"/><circle cx="50" cy="56" r="30" fill="#8d6e63"/>' +
+        '<ellipse cx="50" cy="72" rx="16" ry="12" fill="#d7c1a8"/><circle cx="39" cy="52" r="11" fill="#fff"/><circle cx="61" cy="52" r="11" fill="#fff"/>' +
+        eye(39, 52, 5) + eye(61, 52, 5) + '<circle cx="39" cy="52" r="12" fill="none" stroke="#3a2a1a" stroke-width="2"/><circle cx="61" cy="52" r="12" fill="none" stroke="#3a2a1a" stroke-width="2"/>' +
+        '<path d="M51 52 h-2" stroke="#3a2a1a" stroke-width="2"/><path d="M46 62 L54 62 L50 69Z" fill="#f2a33a"/>'),
+      // 펭귄
+      av('#d6ecff', BODY('#2f3e50') + '<circle cx="50" cy="56" r="30" fill="#2f3e50"/><path d="M50 40 Q30 34 28 58 Q30 82 50 82 Q70 82 72 58 Q70 34 50 40Z" fill="#fff"/>' +
+        EYES + CHEEK + '<path d="M44 63 L56 63 L50 69Z" fill="#f2a33a"/>'),
+      // 개구리
+      av('#e6f7d4', BODY('#6fb85e') + '<ellipse cx="50" cy="62" rx="33" ry="25" fill="#7cc46b"/><circle cx="34" cy="40" r="12" fill="#7cc46b"/><circle cx="66" cy="40" r="12" fill="#7cc46b"/>' +
+        '<circle cx="34" cy="40" r="8" fill="#fff"/><circle cx="66" cy="40" r="8" fill="#fff"/>' + eye(34, 41, 4.5) + eye(66, 41, 4.5) + CHEEK +
+        '<path d="M34 66 Q50 80 66 66" stroke="#2b2b2b" stroke-width="2.4" fill="none" stroke-linecap="round"/>'),
+      // 병아리
+      av('#fff6c7', BODY('#ffd54a') + '<path d="M46 26 q4 -12 8 0 q2 -8 6 -2" stroke="#f2b632" stroke-width="3" fill="none" stroke-linecap="round"/><circle cx="50" cy="57" r="30" fill="#ffd54a"/>' +
+        EYES + CHEEK + '<path d="M44 63 L56 63 L50 70Z" fill="#f08a24"/>'),
+      // 햄스터
+      av('#f9e1d0', BODY('#e8a86b') + '<circle cx="28" cy="33" r="8" fill="#e8a86b"/><circle cx="72" cy="33" r="8" fill="#e8a86b"/><circle cx="28" cy="33" r="4" fill="#f7c6b5"/>' +
+        '<circle cx="72" cy="33" r="4" fill="#f7c6b5"/><circle cx="50" cy="57" r="30" fill="#e8a86b"/><path d="M22 64 Q50 98 78 64 Q72 54 50 58 Q28 54 22 64Z" fill="#fff4e8"/>' +
+        EYES + CHEEK + '<ellipse cx="50" cy="63" rx="2.6" ry="2" fill="#e57f95"/>' + SMILE),
+      // 책
+      av('#e0f0ff', '<path d="M12 34 Q30 26 50 34 L50 84 Q30 76 12 84Z" fill="#fff" stroke="#5b8def" stroke-width="3" stroke-linejoin="round"/>' +
+        '<path d="M88 34 Q70 26 50 34 L50 84 Q70 76 88 84Z" fill="#fff" stroke="#5b8def" stroke-width="3" stroke-linejoin="round"/>' +
+        '<path d="M20 70 h20 M60 70 h20 M20 76 h16 M60 76 h16" stroke="#c9d8f2" stroke-width="2"/>' + eye(31, 52) + eye(69, 52) +
+        '<path d="M44 60 Q50 66 56 60" stroke="#2b2b2b" stroke-width="2.2" fill="none" stroke-linecap="round"/>' +
+        '<ellipse cx="22" cy="60" rx="5" ry="3" fill="#f49ab0" opacity=".6"/><ellipse cx="78" cy="60" rx="5" ry="3" fill="#f49ab0" opacity=".6"/>')
+    ];
+    // 배경: 정해진 씨앗으로 그린다 (언제나 같은 그림)
+    function rnd(seed) { return function () { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }; }
+    function grad(id, a, b, vertical) {
+      return '<defs><linearGradient id="' + id + '" x1="0" y1="0" x2="' + (vertical ? 0 : 1) + '" y2="' + (vertical ? 1 : 0) + '"><stop offset="0" stop-color="' + a + '"/><stop offset="1" stop-color="' + b + '"/></linearGradient></defs>' +
+        '<rect width="900" height="300" fill="url(#' + id + ')"/>';
+    }
+    function bn(body) { return svg(900, 300, body); }
+    var r, i, s;
+    var banners = [];
+    // 노을
+    banners.push(bn(grad('g', '#ff9a8b', '#ffd36e', true) + '<circle cx="680" cy="210" r="70" fill="#fff3c4" opacity=".85"/>' +
+      '<path d="M0 240 Q225 200 450 240 T900 240 V300 H0Z" fill="#e8746a" opacity=".55"/><path d="M0 265 Q225 235 450 265 T900 265 V300 H0Z" fill="#c9585a" opacity=".6"/>'));
+    // 밤하늘
+    r = rnd(7); s = '';
+    for (i = 0; i < 90; i++) s += '<circle cx="' + (r() * 900).toFixed(1) + '" cy="' + (r() * 300).toFixed(1) + '" r="' + (0.6 + r() * 1.8).toFixed(2) + '" fill="#fff" opacity="' + (0.4 + r() * 0.6).toFixed(2) + '"/>';
+    banners.push(bn(grad('g', '#0f1c3f', '#3a2a6b', true) + s + '<circle cx="760" cy="80" r="34" fill="#fdf3c0"/><circle cx="776" cy="70" r="30" fill="#1d2550"/>'));
+    // 책장
+    r = rnd(11); s = '';
+    var cols = ['#c0392b', '#2e86c1', '#27ae60', '#f39c12', '#8e44ad', '#16a085', '#d35400', '#7f8c8d', '#e84393', '#34495e'];
+    for (var row = 0; row < 3; row++) {
+      var x = 10, base = 95 + row * 100;
+      while (x < 890) {
+        var w = 14 + Math.floor(r() * 16), h = 55 + Math.floor(r() * 30), c = cols[Math.floor(r() * cols.length)];
+        if (x + w > 890) break;
+        s += '<rect x="' + x + '" y="' + (base - h) + '" width="' + w + '" height="' + h + '" rx="2" fill="' + c + '"/><rect x="' + x + '" y="' + (base - h + 10) + '" width="' + w + '" height="3" fill="#fff" opacity=".35"/>';
+        x += w + 2 + (r() < 0.08 ? 20 : 0);
+      }
+      s += '<rect x="0" y="' + base + '" width="900" height="8" fill="#6b4226"/>';
+    }
+    banners.push(bn('<rect width="900" height="300" fill="#8b5a3c"/>' + s));
+    // 바다
+    banners.push(bn(grad('g', '#a1e3f9', '#3a86c8', true) + '<path d="M0 150 Q112 120 225 150 T450 150 T675 150 T900 150 V300 H0Z" fill="#5fb0e5" opacity=".7"/>' +
+      '<path d="M0 200 Q112 170 225 200 T450 200 T675 200 T900 200 V300 H0Z" fill="#2f78bd" opacity=".75"/><path d="M0 250 Q112 225 225 250 T450 250 T675 250 T900 250 V300 H0Z" fill="#1d5b99"/>'));
+    // 산
+    banners.push(bn(grad('g', '#d9f0ff', '#f7e8ff', true) + '<path d="M0 230 L150 110 L280 210 L420 80 L560 200 L700 100 L900 230 V300 H0Z" fill="#9fb7d6"/>' +
+      '<path d="M0 260 L120 180 L260 250 L400 160 L560 250 L720 170 L900 250 V300 H0Z" fill="#6f8fb8"/><path d="M420 80 L450 108 L432 104 L420 116 L405 104 L392 108Z" fill="#fff"/>'));
+    // 파스텔 물방울
+    r = rnd(3); s = '';
+    var pas = ['#ffd6e0', '#d6f0ff', '#e2ffd6', '#fff3c4', '#e9dcff'];
+    for (i = 0; i < 40; i++) s += '<circle cx="' + (r() * 900).toFixed(0) + '" cy="' + (r() * 300).toFixed(0) + '" r="' + (10 + r() * 38).toFixed(0) + '" fill="' + pas[i % pas.length] + '" opacity=".9"/>';
+    banners.push(bn('<rect width="900" height="300" fill="#fdfbf7"/>' + s));
+    // 숲
+    r = rnd(5); s = '';
+    for (var layer = 0; layer < 3; layer++) {
+      var col = ['#a8d5a2', '#6aa96a', '#3f7d4a'][layer], y0 = 190 + layer * 40;
+      for (i = -1; i < 22; i++) { var tx = i * 45 + r() * 20 + layer * 15, th = 70 + r() * 50; s += '<path d="M' + tx + ' ' + y0 + ' L' + (tx + 22) + ' ' + (y0 - th) + ' L' + (tx + 44) + ' ' + y0 + 'Z" fill="' + col + '"/>'; }
+      s += '<rect x="0" y="' + y0 + '" width="900" height="' + (300 - y0) + '" fill="' + col + '"/>';
+    }
+    banners.push(bn(grad('g', '#e3f6ff', '#f2ffe8', true) + s));
+    // 줄무늬
+    s = '';
+    for (i = -300; i < 900; i += 60) s += '<path d="M' + i + ' 300 L' + (i + 300) + ' 0 L' + (i + 330) + ' 0 L' + (i + 30) + ' 300Z" fill="#fff" opacity=".25"/>';
+    banners.push(bn(grad('g', '#a18cd1', '#fbc2eb', false) + s));
+    return { avatars: avatars, banners: banners };
+  })();
+  function svgUrl(s) { return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s); }
+
   // ── 내 프로필 ──
   var ed = $('.ybc-prof'), edNick = $('.ybc-prof-nick'), edBio = $('.ybc-prof-bio'), edAv = $('.ybc-prof-avatar'), edBn = $('.ybc-prof-banner');
   var edHint = $('.ybc-prof-hint'), draft = { avatar: '', banner: '' };
@@ -196,7 +329,7 @@
   }
   function openEditor(canCancel) {
     ed.hidden = false; $('.ybc-prof-cancel').hidden = !canCancel;
-    edHint.textContent = '사진·배경을 누르면 그림을 고를 수 있어요.';
+    edHint.textContent = '사진·배경을 누르면 내 그림을, [샘플에서 고르기]로 준비된 그림을 고를 수 있어요.';
     call('me').then(function (r) {
       if (!r.ok) { note(r.error); return; }
       edNick.value = r.nick || ''; edBio.value = r.bio || '';
@@ -206,11 +339,14 @@
   }
   // 그림은 여기서 줄여 JPEG data: 주소로 (사진 128x128, 배경 900x300, 가운데를 잘라 채움)
   function shrink(file, w, h, max) {
+    if (!file || !/^image\//.test(file.type)) return Promise.reject(new Error('그림 파일을 골라 주세요.'));
+    var url = URL.createObjectURL(file);
+    return toJpeg(url, w, h, max).finally(function () { URL.revokeObjectURL(url); });
+  }
+  function toJpeg(url, w, h, max) {
     return new Promise(function (resolve, reject) {
-      if (!file || !/^image\//.test(file.type)) { reject(new Error('그림 파일을 골라 주세요.')); return; }
-      var url = URL.createObjectURL(file), img = new Image();
+      var img = new Image();
       img.onload = function () {
-        URL.revokeObjectURL(url);
         var c = document.createElement('canvas'); c.width = w; c.height = h;
         var g = c.getContext('2d'), s = Math.max(w / img.naturalWidth, h / img.naturalHeight);
         var dw = img.naturalWidth * s, dh = img.naturalHeight * s;
@@ -222,7 +358,7 @@
         }
         reject(new Error('그림을 충분히 줄이지 못했습니다.'));
       };
-      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('그림을 읽지 못했습니다.')); };
+      img.onerror = function () { reject(new Error('그림을 읽지 못했습니다.')); };
       img.src = url;
     });
   }
@@ -238,6 +374,25 @@
   }
   edAv.onclick = function () { pickImage($('.ybc-file-av'), 'avatar', 128, 128, 46000); };
   edBn.onclick = function () { pickImage($('.ybc-file-bn'), 'banner', 900, 300, 150000); };
+  // 샘플에서 고르기
+  var smp = $('.ybc-samples');
+  function fillSamples() {
+    if (smp.dataset.done) return;
+    smp.dataset.done = '1';
+    [['avatars', 'avatar', '.ybc-smp-av', 128, 128, 46000], ['banners', 'banner', '.ybc-smp-bn', 900, 300, 150000]].forEach(function (k) {
+      var box = smp.querySelector(k[2]);
+      SAMPLES[k[0]].forEach(function (svgText, n) {
+        var b = el('button', 'ybc-smp'); b.type = 'button'; b.title = '샘플 ' + (n + 1);
+        var im = el('img'); im.alt = ''; im.src = svgUrl(svgText); b.appendChild(im);
+        b.onclick = function () {
+          toJpeg(svgUrl(svgText), k[3], k[4], k[5]).then(function (d) { draft[k[1]] = d; edPaint(); edHint.textContent = '저장을 눌러야 바뀝니다.'; },
+            function (e) { edHint.textContent = e.message; });
+        };
+        box.appendChild(b);
+      });
+    });
+  }
+  $('.ybc-prof-samples').onclick = function () { fillSamples(); smp.hidden = !smp.hidden; };
   $('.ybc-prof-noav').onclick = function () { draft.avatar = ''; edPaint(); };
   $('.ybc-prof-nobn').onclick = function () { draft.banner = ''; edPaint(); };
   edNick.addEventListener('input', edPaint);

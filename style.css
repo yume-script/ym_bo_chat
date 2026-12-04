@@ -58,3 +58,12 @@
 .ybc-card-name { font-weight: 700; font-size: 1.05rem; word-break: break-all; padding: 0 12px; }
 .ybc-card-bio { margin: 8px 16px 12px; white-space: pre-wrap; word-break: break-word; opacity: 0.85; font-size: 0.9rem; min-height: 1em; }
 .ybc-card-close { border: 0; border-radius: 8px; padding: 6px 18px; cursor: pointer; background: var(--app-accent, #5b8def); color: #fff; }
+/* 샘플 그림 */
+.ybc-samples { padding: 8px 14px 0; }
+.ybc-smp-title { font-size: 0.78rem; opacity: 0.7; margin: 6px 0 4px; }
+.ybc-smp-av, .ybc-smp-bn { display: flex; flex-wrap: wrap; gap: 6px; }
+.ybc-smp { border: 2px solid transparent; padding: 0; border-radius: 50%; overflow: hidden; cursor: pointer; background: none; line-height: 0; }
+.ybc-smp img { width: 48px; height: 48px; display: block; }
+.ybc-smp-bn .ybc-smp { border-radius: 8px; }
+.ybc-smp-bn .ybc-smp img { width: 150px; height: 50px; }
+.ybc-smp:hover { border-color: var(--app-accent, #5b8def); }
