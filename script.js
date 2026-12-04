@@ -105,7 +105,15 @@
     var who = el('span', 'ybc-who', m.nick + (m.server ? '@' + m.server : '')); who.onclick = open; who.title = '프로필 보기';
     meta.appendChild(who);
     meta.appendChild(document.createTextNode(' · ' + when(m.at) + ' '));
-    if (S && S.admin) {
+    if (m.mine && S && (S.admin || m.nick === S.nick)) {   // 이 서버에서 쓴 글: 릴레이에서 지움
+      var del = el('button', '', '삭제'); del.type = 'button'; del.title = '이 글을 지웁니다 (다른 서버에서도 사라짐)';
+      del.onclick = function () {
+        if (!confirm('이 글을 지울까요? 다른 서버에서도 사라집니다.')) return;
+        call('delete', { id: m.id }).then(function (r) { if (r.ok) box.remove(); else note(r.error); });
+      };
+      meta.appendChild(del);
+    }
+    if (S && S.admin && !m.mine) {
       var hide = el('button', '', '숨기기'); hide.type = 'button'; hide.title = '이 서버 화면에서 이 글을 숨깁니다';
       hide.onclick = function () { call('hide', { id: m.id }).then(function (r) { if (r.ok) box.remove(); else note(r.error); }); };
       meta.appendChild(hide);
@@ -154,6 +162,24 @@
       if (r.ok && r.js && !window.__ybcWatch) { new Function('pluginId', r.js)(pluginId); markSeen(); }
     }).catch(function () {});
   }
+  function prune(gone, cleared) {   // 지워진 글·방청소한 글을 화면에서 뺀다
+    var g = {}; (gone || []).forEach(function (id) { g[id] = 1; });
+    var any = false;
+    listEl.querySelectorAll('.ybc-msg').forEach(function (x) {
+      if (g[x.dataset.id] || +x.dataset.id <= (cleared || 0)) { x.remove(); any = true; }
+    });
+    if (any && !listEl.querySelector('.ybc-msg')) { listEl.textContent = ''; listEl.appendChild(el('div', 'ybc-empty', '아직 글이 없습니다. 첫 인사를 남겨 보세요!')); }
+  }
+  function cleanRoom() {   // 방청소 (관리자)
+    if (!confirm('[' + room + '] 방의 지금까지 글을 이 서버 화면에서 모두 지울까요?\n(다른 서버 화면에는 남아 있습니다)')) return;
+    var own = confirm('이 서버 사람들이 쓴 글은 릴레이에서도 지울까요?\n[확인] 다른 서버에서도 사라짐 / [취소] 이 서버 화면만 지움');
+    note('방청소 중...');
+    call('clear', { room: room, delete_own: own }).then(function (r) {
+      if (!r.ok) { note(r.error); return; }
+      note('방청소를 마쳤습니다.' + (own ? ' 릴레이에서 ' + r.deleted + '개를 지웠습니다.' : ''));
+      prune([], r.cleared);
+    }).catch(function (e) { note('방청소를 하지 못했습니다: ' + e.message); });
+  }
   function poll() {
     clearTimeout(timer);
     if (!root.isConnected) return;   // 다른 메뉴로 옮겼으면 멈춘다
@@ -164,6 +190,7 @@
       if (!r.ok) { note(r.error); return; }
       if (r.error) { note(r.error); noteEl.dataset.relay = '1'; }
       else if (noteEl.dataset.relay) { note(''); delete noteEl.dataset.relay; }   // 릴레이가 다시 되면 지운다
+      prune(r.gone, r.cleared);
       show(r.messages);
       markSeen();
     }).catch(function (e) { note('채팅을 받지 못했습니다: ' + e.message); })
@@ -453,6 +480,11 @@
       b.onclick = function () { if (room !== name) pick(name); };
       roomsEl.appendChild(b);
     });
+    if (r.admin) {
+      var cb = el('button', 'ybc-room ybc-clean', '🧹 방청소'); cb.type = 'button'; cb.title = '지금 방의 글을 지웁니다 (관리자)';
+      cb.onclick = cleanRoom;
+      roomsEl.appendChild(cb);
+    }
     pick(r.rooms[0]);
     if (r.can_write && !r.nick) openEditor(false);
     loadAdmin();

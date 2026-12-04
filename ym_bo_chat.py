@@ -162,8 +162,14 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         if action_id == "send":
             msg = hub.send(str(ctx.get("room") or ""), ctx.get("text"), user, admin)
             return {"ok": True, "message": msg}
+        if action_id == "delete":   # 글 지우기 (내 글 / 관리자는 이 서버 사람 글) - 릴레이에서 지워 모든 서버에서 사라짐
+            room = hub.delete_message(ctx.get("id") or 0, user, admin)
+            return {"ok": True, "id": int(ctx.get("id") or 0), "room": room}
         if not admin:
             return {"ok": False, "error": "관리자만 할 수 있습니다."}
+        if action_id == "clear":   # 방청소 (관리자)
+            out = hub.clear_room(str(ctx.get("room") or ""), bool(ctx.get("delete_own")))
+            return dict(out, ok=True)
         if action_id == "status":   # 관리자: 릴레이 연결 확인
             m = bochat.moderation()
             return dict(hub.status(), ok=True, version=_version(), blocked=sorted(m["blocked"]), hidden=len(m["hidden"]))

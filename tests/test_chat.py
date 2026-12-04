@@ -284,3 +284,63 @@ def test_unread_counts_others_and_widget(relay):
     fakecore.PLUGIN_CONFIG["ym_bo_chat"]["CHAT_ENABLED"] = False
     assert fakecore.act(p, "unread", {})["enabled"] is False
     assert mine["id"] == 1
+
+
+def test_delete_own_message(relay):
+    p, mod = make(relay)
+    a = fakecore.act(p, "send", {"room": "전체", "text": "지울 글"})["message"]
+    relay.users["o"] = "t"
+    relay.add("o", {"room": "전체", "nick": "철수", "text": "남의 글", "server": "b.net"})
+    p.hub().fetch("전체")
+    other = fakecore.act(p, "list", {"room": "전체"})["messages"][-1]
+    assert "다른 서버" in fakecore.act(p, "delete", {"id": other["id"]})["error"]
+    # 같은 서버의 다른 사람(관리자 아님)은 남의 글을 못 지운다
+    fakecore.SESSION.update(username="kim", role="user")
+    fakecore.act(p, "nick", {"nick": "김씨"})
+    assert "내가 쓴 글만" in fakecore.act(p, "delete", {"id": a["id"]})["error"]
+    fakecore.SESSION.update(username="admin", role="admin")
+    assert fakecore.act(p, "delete", {"id": a["id"]})["ok"]
+    assert [x["text"] for x in relay.rows if x["room"] == "전체"] == ["남의 글"]
+    r = fakecore.act(p, "list", {"room": "전체"})
+    assert [m["text"] for m in r["messages"]] == ["남의 글"] and a["id"] in r["gone"]
+
+
+def test_other_server_sees_deletion(relay):
+    pa, _ = make(relay)
+    a = fakecore.act(pa, "send", {"room": "전체", "text": "곧 지움"})["message"]
+    fakecore.act(pa, "send", {"room": "전체", "text": "남김"})
+    pb, _ = fakecore.setup(relay.url, nick="비서버", RELAY_USER_ID="sb", RELAY_SECRET_TOKEN="x")
+    assert len(fakecore.act(pb, "list", {"room": "전체"})["messages"]) == 2
+    relay.rows[:] = [x for x in relay.rows if x["id"] != a["id"]]   # A가 지움
+    pb.hub().fetch("전체")
+    r = fakecore.act(pb, "list", {"room": "전체"})
+    assert [m["text"] for m in r["messages"]] == ["남김"] and a["id"] in r["gone"]
+
+
+def test_clear_room(relay):
+    p, mod = make(relay, ROOMS="전체,만화")
+    fakecore.act(p, "send", {"room": "전체", "text": "내 글1"})
+    relay.users["o"] = "t"
+    relay.add("o", {"room": "전체", "nick": "철수", "text": "남의 글", "server": "b.net"})
+    fakecore.act(p, "send", {"room": "만화", "text": "다른 방"})
+    fakecore.act(p, "profile_save", {"bio": "프로필"})
+    # 화면만 청소
+    r = fakecore.act(p, "clear", {"room": "전체"})
+    assert r["ok"] and r["deleted"] == 0 and r["cleared"] == 2
+    lst = fakecore.act(p, "list", {"room": "전체"})
+    assert lst["messages"] == [] and lst["cleared"] == 2
+    assert len(relay.rows) == 4
+    assert fakecore.act(p, "unread", {"after": 0})["rooms"]["전체"] == 0
+    # 청소 뒤 새 글은 보인다
+    relay.add("o", {"room": "전체", "nick": "철수", "text": "청소 뒤", "server": "b.net"})
+    p.hub().fetch("전체")
+    assert [m["text"] for m in fakecore.act(p, "list", {"room": "전체"})["messages"]] == ["청소 뒤"]
+    # 내 서버 글은 릴레이에서도 (다른 방·프로필·남의 글은 그대로)
+    fakecore.act(p, "send", {"room": "전체", "text": "내 글2"})
+    r = fakecore.act(p, "clear", {"room": "전체", "delete_own": True})
+    assert r["deleted"] == 2
+    assert sorted(x["text"] for x in relay.rows if x["room"] != "@profile") == ["남의 글", "다른 방", "청소 뒤"]
+    assert any(x["room"] == "@profile" for x in relay.rows)
+    # 관리자만
+    fakecore.SESSION.update(username="kim", role="user")
+    assert "관리자만" in fakecore.act(p, "clear", {"room": "전체"})["error"]
