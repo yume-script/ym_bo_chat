@@ -1,0 +1,14 @@
+{
+  "name": "히요리 (모모세 히요리)",
+  "credit": "live2d",
+  "joy": {
+    "motion": "TapBody"
+  },
+  "shock": {
+    "motion": "TapBody"
+  },
+  "fit": {
+    "zoom": 2.0,
+    "top": 0.0
+  }
+}

@@ -1,5 +1,5 @@
 // BO 채팅 떠 있는 창 - watch.js가 new Function('pluginId', 'html', 'css', 'live2d', 이 파일)로 한 번 실행한다.
-// live2d: 서버 설정의 📚 도우미 캐릭터 ({model, ver, manifest} 또는 null) → 📚 단추 대신 움직이는 캐릭터.
+// live2d: 서버 설정의 📚 도우미 캐릭터 ({model, ver, files, model3, meta, credit} 또는 null) → 📚 단추 대신 움직이는 캐릭터.
 // 오른쪽 아래 📚 단추 → 작은 창: 🏠 개인서버 방(독서도우미를 부를 수 있음)과 전체 방에서 바로 대화 (채팅 탭과 같은 대화).
 // 어느 메뉴에 있든 떠 있고, 채팅 탭을 보고 있을 때는 숨는다. 창을 열었을 때만 글을 받는다.
 (function () {
@@ -11,7 +11,7 @@
   shadow.innerHTML = '<style>' + css + '</style>' + html;
   document.body.appendChild(host);
   var card = shadow.querySelector('.ybf-panel'), fab = shadow.querySelector('.ybf-fab'), fabBadge = shadow.querySelector('.ybf-badge');
-  var avatar = shadow.querySelector('.ybf-avatar'), sayEl = shadow.querySelector('.ybf-say'), L2D = null;
+  var avatar = shadow.querySelector('.ybf-avatar'), sayEl = shadow.querySelector('.ybf-say'), creditEl = shadow.querySelector('.ybf-credit'), L2D = null;
   var $ = function (s) { return card.querySelector(s); };
   var listEl = $('.ybw-list'), countEl = $('.ybw-count'), roomsEl = $('.ybw-rooms'), input = $('.ybw-input'), sendBtn = $('.ybw-send');
   var typingEl = $('.ybw-typing'), noteEl = $('.ybw-note'), botBtn = $('.ybw-bot');
@@ -49,8 +49,8 @@
   function react(msgs, sent) {   // 캐릭터: 도우미가 답하면 기뻐하고, 나를 부르면 놀란다
     if (!L2D || sent || !loadedOnce) return;
     msgs.forEach(function (m) {
-      if (m.bot) L2D.act('Joy', 'joy', m.text);
-      else if (S && S.nick && !m.own && (m.text || '').indexOf('@' + S.nick) >= 0) L2D.act('Shock', 'shock');
+      if (m.bot) L2D.act('joy', m.text);
+      else if (S && S.nick && !m.own && (m.text || '').indexOf('@' + S.nick) >= 0) L2D.act('shock');
     });
   }
   var loadedOnce = false;
@@ -135,7 +135,7 @@
     setTimeout(function () { listEl.scrollTop = listEl.scrollHeight; input.focus(); }, 0);
   }
   function close() { card.hidden = true; fab.classList.remove('on'); clearTimeout(timer); }
-  avatar.addEventListener('click', function () { if (card.hidden) { open(); if (L2D) L2D.act('Joy', null); } else close(); });
+  avatar.addEventListener('click', function () { if (card.hidden) { open(); if (L2D) L2D.act('joy'); } else close(); });
   function chatVisible() {   // 채팅 탭을 보고 있으면 숨는다 (같은 대화가 두 번 보이지 않게)
     var c = document.querySelector('.ybc');
     return !!c && c.isConnected && c.offsetParent !== null;
@@ -160,8 +160,8 @@
     pv.forEach(function (m) { if (m.id > (heardTop[m.room] || 0)) { fresh.push(m); heardTop[m.room] = m.id; } });
     if (!L2D || !card.hidden || host.style.display === 'none') return;
     var bot = fresh.filter(function (m) { return m.bot; }).pop(), ask = fresh.filter(function (m) { return m.mention && !m.own; }).pop();
-    if (bot) L2D.act('Joy', 'joy', bot.text);
-    else if (ask) L2D.act('Shock', 'shock', '📣 ' + ask.nick + '님이 불렀어요: ' + ask.text);
+    if (bot) L2D.act('joy', bot.text);
+    else if (ask) L2D.act('shock', '📣 ' + ask.nick + '님이 불렀어요: ' + ask.text);
   }
   window.__ybcFloat = { open: open, close: close, live2d: function () { return L2D; } };
   if (window.__ybcWatch) { window.__ybcWatch.onChange(badge); window.__ybcWatch.refresh(); }
@@ -230,27 +230,22 @@
     }).catch(function () {});
   }
   function startLive2D(info) {
-    var man = info.manifest, paths = [man.moc, man.texture], urls = {};
-    if (man.physics) paths.push(man.physics);
-    Object.keys(man.motions || {}).forEach(function (k) { paths.push(man.motions[k]); });
-    Object.keys(man.expressions || {}).forEach(function (k) { paths.push(man.expressions[k]); });
+    var meta = info.meta || {}, urls = {};
     return LIBS.reduce(function (p, lib) { return p.then(function () { return script(lib); }); }, Promise.resolve())
-      .then(function () { return Promise.all(paths.map(function (p) { return file(info, p).then(function (b) { urls[p] = URL.createObjectURL(b); }); })); })
+      .then(function () { return Promise.all(info.files.map(function (p) { return file(info, p).then(function (b) { urls[p] = URL.createObjectURL(b); }); })); })
       .then(function () {
-        // 설정에는 model.json의 상대 경로를 그대로 두고, 읽을 때 받은 Blob 주소로 바꾼다
-        var refs = { Moc: man.moc, Textures: [man.texture], Motions: {} };
-        if (man.physics) refs.Physics = man.physics;
-        Object.keys(man.motions || {}).forEach(function (k) { refs.Motions[k] = [{ File: man.motions[k], FadeInTime: 0.5, FadeOutTime: 0.5 }]; });
-        var ex = Object.keys(man.expressions || {}).map(function (k) { return { Name: k, File: man.expressions[k] }; });
-        if (ex.length) refs.Expressions = ex;
-        var settings = new window.PIXI.live2d.Cubism4ModelSettings({ Version: 3, FileReferences: refs, Groups: [],
-          url: location.origin + '/__ybc_live2d/' + info.model + '/model3.json' });
+        // 설정(model3.json)의 상대 경로는 그대로 두고, 읽을 때 받은 Blob 주소로 바꾼다
+        var json = JSON.parse(JSON.stringify(info.model3));
+        json.url = location.origin + '/__ybc_live2d/' + info.model + '/model3.json';
+        var settings = new window.PIXI.live2d.Cubism4ModelSettings(json);
         settings.resolveURL = function (p) { return urls[p] || p; };
+        var groups = (info.model3.FileReferences || {}).Motions || {};
+        var exps = ((info.model3.FileReferences || {}).Expressions || []).map(function (e) { return e.Name; });
         var canvas = shadow.querySelector('.ybf-l2d'), W = 170, H = 230;
         var app = new window.PIXI.Application({ view: canvas, width: W, height: H, backgroundAlpha: 0, antialias: true,
           resolution: Math.min(2, window.devicePixelRatio || 1), autoDensity: true });
         return window.PIXI.live2d.Live2DModel.from(settings, { autoInteract: false }).then(function (model) {
-          var fit = man.fit || {}, z = fit.zoom || 1;
+          var fit = meta.fit || {}, z = fit.zoom || 1;
           var sc = Math.min(W / model.width, H / model.height) * z;
           model.scale.set(sc);
           model.x = (W - model.width) / 2;
@@ -265,11 +260,12 @@
           var sayTimer = null, exTimer = null, P = window.PIXI.live2d.MotionPriority;
           L2D = {
             model: model, app: app,
-            act: function (motion, expression, text) {
+            act: function (kind, text) {   // kind: 'joy' | 'shock' → meta.json의 모션 무리·표정
+              var how = meta[kind] || {};
               try {
-                if (motion && man.motions && man.motions[motion]) model.motion(motion, 0, P ? P.FORCE : 3);
-                if (expression && man.expressions && man.expressions[expression]) {
-                  model.expression(expression);
+                if (how.motion && groups[how.motion]) model.motion(how.motion, undefined, P ? P.FORCE : 3);
+                if (how.exp && exps.indexOf(how.exp) >= 0) {
+                  model.expression(how.exp);
                   clearTimeout(exTimer);
                   exTimer = setTimeout(function () {
                     try { model.internalModel.motionManager.expressionManager.resetExpression(); } catch (e) { /* 무시 */ }
@@ -286,13 +282,15 @@
             pause: function (on) { if (on) app.stop(); else app.start(); }
           };
           avatar.hidden = false; fab.hidden = true;
+          avatar.title = '📚 ' + (meta.name || '') + ' · 독서도우미' + (info.credit ? '\n' + info.credit : '');
+          if (info.credit) { creditEl.textContent = info.credit; creditEl.hidden = false; }
           avatar.appendChild(fabBadge);
           host.classList.add('l2d');
           oldCaches(info);
         });
       });
   }
-  if (live2d && live2d.manifest && window.WebGLRenderingContext) {
+  if (live2d && live2d.model3 && live2d.files && window.WebGLRenderingContext) {
     startLive2D(live2d).catch(function (e) {
       if (window.console) console.warn('[BO 채팅] 📚 도우미 캐릭터를 띄우지 못했습니다:', e && e.message);
       avatar.hidden = true; fab.hidden = false;

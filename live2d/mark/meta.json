@@ -1,0 +1,14 @@
+{
+  "name": "마크",
+  "credit": "live2d",
+  "joy": {
+    "motion": "Idle"
+  },
+  "shock": {
+    "motion": "Idle"
+  },
+  "fit": {
+    "zoom": 1.3,
+    "top": 0.0
+  }
+}

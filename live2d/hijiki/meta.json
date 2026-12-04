@@ -1,0 +1,13 @@
+{
+  "name": "히지키",
+  "credit": "live2d",
+  "joy": {
+    "motion": "Joy"
+  },
+  "shock": {
+    "motion": "Shock"
+  },
+  "fit": {
+    "zoom": 1.0
+  }
+}
