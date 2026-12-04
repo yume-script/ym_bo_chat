@@ -4,6 +4,7 @@
   var root = container.querySelector('.ybc') || container;
   var $ = function (s) { return root.querySelector(s); };
   var roomsEl = $('.ybc-rooms'), infoEl = $('.ybc-info'), noteEl = $('.ybc-note'), listEl = $('.ybc-list');
+  var nickForm = $('.ybc-nick'), nickInput = $('.ybc-nick-input'), nickCancel = $('.ybc-nick-cancel');
   var form = $('.ybc-form'), input = $('.ybc-input'), sendBtn = $('.ybc-send'), adminEl = $('.ybc-admin');
   var S = null, room = '', last = 0, timer = null, busy = false, gen = 0;
 
@@ -38,7 +39,7 @@
     if (listEl.querySelector('[data-id="' + m.id + '"]')) return;
     var box = el('div', 'ybc-msg' + (m.mine ? ' mine' : ''));
     box.dataset.id = m.id;
-    var meta = el('div', 'ybc-meta', m.nick + (m.server ? ' @ ' + m.server : '') + ' · ' + when(m.at));
+    var meta = el('div', 'ybc-meta', m.nick + (m.server ? '@' + m.server : '') + ' · ' + when(m.at) + ' ');
     if (S && S.admin) {
       var hide = el('button', '', '숨기기'); hide.type = 'button'; hide.title = '이 서버 화면에서 이 글을 숨깁니다';
       hide.onclick = function () { call('hide', { id: m.id }).then(function (r) { if (r.ok) box.remove(); else note(r.error); }); };
@@ -92,9 +93,29 @@
     listEl.textContent = ''; listEl.appendChild(el('div', 'ybc-empty', '불러오는 중...'));
     busy = false; poll();
   }
+  function drawMe() {   // 위 오른쪽: 대화명@서버 [대화명 바꾸기]
+    infoEl.textContent = '';
+    infoEl.appendChild(document.createTextNode((S.nick || '(대화명 없음)') + '@' + S.server + ' '));
+    var b = el('button', '', '대화명 바꾸기'); b.type = 'button';
+    b.onclick = function () { askNick(true); };
+    infoEl.appendChild(b);
+  }
+  function askNick(canCancel) {
+    nickForm.hidden = false; nickCancel.hidden = !canCancel;
+    nickInput.value = S.nick || ''; nickInput.focus();
+  }
+  nickCancel.addEventListener('click', function () { nickForm.hidden = true; });
+  nickForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    call('nick', { nick: nickInput.value }).then(function (r) {
+      if (!r.ok) { note(r.error); return; }
+      note(''); S.nick = r.nick; nickForm.hidden = true; drawMe(); input.focus();
+    }).catch(function (err) { note('대화명을 정하지 못했습니다: ' + err.message); });
+  });
   function send() {
     var text = input.value.trim();
     if (!text || sendBtn.disabled) return;
+    if (!S.nick) { note('먼저 대화명을 정해 주세요.'); askNick(false); return; }
     sendBtn.disabled = true;
     call('send', { room: room, text: text }).then(function (r) {
       if (!r.ok) { note(r.error); return; }
@@ -138,7 +159,7 @@
   call('state').then(function (r) {
     if (!r.ok) { listEl.textContent = ''; note(r.error); return; }
     S = r;
-    infoEl.textContent = r.me + ' @ ' + r.server;
+    drawMe();
     input.maxLength = r.max_len;
     if (!r.enabled) {
       listEl.textContent = ''; listEl.appendChild(el('div', 'ybc-empty', '관리자가 채팅을 꺼 두었습니다.'));
@@ -151,6 +172,7 @@
       roomsEl.appendChild(b);
     });
     pick(r.rooms[0]);
+    if (r.can_write && !r.nick) askNick(false);
     loadAdmin();
   }).catch(function (e) { listEl.textContent = ''; note('채팅을 열지 못했습니다: ' + e.message); });
 })();

@@ -33,7 +33,7 @@ DEFAULTS = {
     "RELAY_PLUGIN_ID": "ym_bo_chat",
     "RELAY_USER_ID": "",
     "RELAY_SECRET_TOKEN": "",
-    "SERVER_NAME": "BookOasis",
+    "SERVER_NAME": "",
     "ROOMS": "전체",
     "POLL_SEC": "4",
     "USER_PER_MIN": "6",
@@ -324,6 +324,9 @@ class Hub:
             raise RelayError("이 서버에서는 관리자만 글을 쓸 수 있습니다.")
         if room not in cfg.rooms:
             raise RelayError("없는 방입니다.")
+        nick = get_nick(user)
+        if not nick:
+            raise RelayError("먼저 대화명을 정해 주세요.")
         text = clean_text(text, 100000)
         limit = cfg.num("MAX_LEN", 10, 1000)
         if not text:
@@ -343,7 +346,7 @@ class Hub:
             self.sent[user] = times
         try:
             r = self.relay(cfg)
-            rec = r.add({"room": room, "nick": clean_text(user, 40) or "?", "text": text, "server": clean_text(cfg.text("SERVER_NAME"), 40)})
+            rec = r.add({"room": room, "nick": nick, "text": text, "server": server_name(cfg)})
         except RelayError:
             with self.lock:   # 릴레이가 못 받은 글은 1분 횟수에 세지 않는다
                 if now in self.sent.get(user, []):
@@ -356,7 +359,7 @@ class Hub:
         cfg = self.get_cfg()
         uid, _tok = identity(cfg)
         out = {"enabled": cfg.enabled, "relay_url": cfg.text("RELAY_URL"), "plugin_id": cfg.text("RELAY_PLUGIN_ID"),
-               "user_id": uid, "server": cfg.text("SERVER_NAME"), "rooms": cfg.rooms, "error": "", "ok": False}
+               "user_id": uid, "server": server_name(cfg), "rooms": cfg.rooms, "error": "", "ok": False}
         try:
             self.verified = None
             self.relay(cfg)
@@ -364,6 +367,55 @@ class Hub:
         except RelayError as e:
             out["error"] = str(e)
         return out
+
+
+# ── 대화명·서버 이름 ──
+_NICK_LOCK = threading.Lock()
+_HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]{0,62}[a-z0-9])?$")
+
+
+def get_nick(user):
+    return str(_load("nicks.json", {}).get(str(user)) or "")
+
+
+def set_nick(user, nick):
+    """사람마다 대화명 (2~20자, '@' 없이, 이 서버 안에서 겹치지 않게)"""
+    nick = re.sub(r"\s+", " ", clean_text(nick, 100)).strip()
+    if not 2 <= len(nick) <= 20:
+        raise RelayError("대화명은 2~20자로 정해 주세요.")
+    if "@" in nick:
+        raise RelayError("대화명에는 @를 쓸 수 없습니다.")
+    with _NICK_LOCK:
+        nicks = _load("nicks.json", {})
+        if any(str(v).lower() == nick.lower() and k != str(user) for k, v in nicks.items()):
+            raise RelayError("이 서버에서 이미 쓰는 대화명입니다.")
+        nicks[str(user)] = nick
+        _save("nicks.json", nicks)
+    return nick
+
+
+def remember_host(host):
+    """사람들이 접속한 주소(예: books.zeeps.net)를 기억해 서버 이름으로 쓴다 (설정에 서버 이름이 없을 때)"""
+    host = str(host or "").strip().lower().split(",")[0].strip()
+    if host.startswith("["):
+        return ""
+    host = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+    if not _HOST_RE.match(host) or host in ("localhost",) or re.match(r"^[0-9.]+$", host):
+        return ""   # IP·localhost는 남에게 보여 줄 이름이 아니다 (설정에 이름이 있으면 그것)
+    if _load("host.json", {}).get("host") != host:
+        try:
+            _save("host.json", {"host": host})
+        except OSError:
+            pass
+    return host
+
+
+def server_name(cfg):
+    """글 옆에 붙는 서버 이름: 설정값 → 접속 주소 → 'BookOasis' (옛 기본값 'BookOasis'는 비운 것으로 본다)"""
+    name = cfg.text("SERVER_NAME")
+    if name and name != "BookOasis":
+        return clean_text(name, 40)
+    return _load("host.json", {}).get("host") or "BookOasis"
 
 
 # ── 관리자: 이 서버 화면에서만 숨기기·차단 ──

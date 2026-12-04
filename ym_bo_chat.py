@@ -10,7 +10,7 @@ import json
 import logging
 import os
 
-from flask import session
+from flask import request, session
 
 from plugins.metadata.base import BaseMetadataProvider
 
@@ -34,8 +34,8 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
     is_searchable = False
     config_schema = [
         {"key": "CHAT_ENABLED", "label": "채팅 켜기", "type": "checkbox", "default": True},
-        {"key": "SERVER_NAME", "label": "이 서버 이름 (글 옆에 보임)", "type": "text", "default": "BookOasis", "required": True,
-         "description": "다른 서버 사람들에게 '닉네임 @ 서버 이름'으로 보입니다."},
+        {"key": "SERVER_NAME", "label": "이 서버 이름 (비우면 접속 주소)", "type": "text", "default": "",
+         "description": "다른 서버 사람들에게 '대화명@서버 이름'으로 보입니다. 비워 두면 사람들이 접속한 주소(예: books.zeeps.net)를 씁니다."},
         {"key": "ROOMS", "label": "채팅방 (쉼표로 구분, 최대 8개)", "type": "text", "default": "전체",
          "description": "방 이름이 같은 다른 서버와 같은 방이 됩니다. 예: 전체, 만화, 소설"},
         {"key": "WRITE_ROLE", "label": "글 쓰기", "type": "select", "default": "all",
@@ -77,6 +77,10 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         admin = session.get("role") == "admin"
         if not user:
             return {"success": False, "error": "로그인이 필요합니다."}
+        try:   # 서버 이름(설정이 비었을 때) = 사람들이 접속한 주소
+            bochat.remember_host(request.headers.get("X-Forwarded-Host") or request.host)
+        except Exception:  # noqa: BLE001 - 요청 밖이거나 주소를 몰라도 채팅은 된다
+            pass
         try:
             # 코어는 success가 아니면 400으로 돌려주므로, 안쪽 결과는 r에 싸서 언제나 success로 보낸다
             return {"success": True, "r": self._handle(action_id, ctx, user, admin)}
@@ -88,8 +92,10 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         hub = self.hub()
         if action_id == "state":
             return {"ok": True, "enabled": cfg.enabled, "rooms": cfg.rooms, "admin": admin, "me": user,
-                    "server": cfg.text("SERVER_NAME"), "can_write": cfg.enabled and (cfg.text("WRITE_ROLE") != "admin" or admin),
+                    "nick": bochat.get_nick(user), "server": bochat.server_name(cfg), "can_write": cfg.enabled and (cfg.text("WRITE_ROLE") != "admin" or admin),
                     "max_len": cfg.num("MAX_LEN", 10, 1000), "poll": max(2, cfg.num("POLL_SEC", 2, 60) - 1), "version": _version()}
+        if action_id == "nick":   # 내 대화명 정하기
+            return {"ok": True, "nick": bochat.set_nick(user, ctx.get("nick"))}
         if not cfg.enabled:
             return {"ok": False, "error": "관리자가 채팅을 꺼 두었습니다."}
         if action_id == "list":

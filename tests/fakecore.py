@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SESSION = {"username": "admin", "role": "admin"}
 PLUGIN_CONFIG = {}
+REQUEST = types.SimpleNamespace(host="books.example.net:5000", headers={})
 
 
 class FakeRelay:
@@ -92,6 +93,7 @@ class FakeRelay:
 def install_stubs():
     flask = types.ModuleType("flask")
     flask.session = SESSION
+    flask.request = REQUEST
     sys.modules["flask"] = flask
     base = types.ModuleType("plugins.metadata.base")
 
@@ -109,11 +111,12 @@ def install_stubs():
     sys.modules["plugins.metadata.base"] = base
 
 
-def setup(relay_url, **cfg):
+def setup(relay_url, nick="관리자", **cfg):
     tmp = tempfile.mkdtemp(prefix="ybc_")
     os.environ["YM_BO_CHAT_DATA_DIR"] = tmp
     SESSION.clear()
     SESSION.update(username="admin", role="admin")
+    REQUEST.headers = {}
     PLUGIN_CONFIG.clear()
     PLUGIN_CONFIG["ym_bo_chat"] = dict({"RELAY_URL": relay_url, "SERVER_NAME": "테스트서버"}, **cfg)
     install_stubs()
@@ -123,6 +126,8 @@ def setup(relay_url, **cfg):
             del sys.modules[k]
     mod = importlib.import_module(name)
     mod.ym_bo_chat.HUB = None
+    if nick:
+        mod.bochat.set_nick("admin", nick)
     return mod.YmBoChatMetadataProvider(), mod
 
 

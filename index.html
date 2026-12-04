@@ -3,6 +3,12 @@
     <div class="ybc-rooms" role="tablist"></div>
     <div class="ybc-info"></div>
   </div>
+  <form class="ybc-nick" hidden autocomplete="off">
+    <span class="ybc-nick-label">다른 서버 사람들에게 보일 대화명</span>
+    <input class="ybc-nick-input" maxlength="20" placeholder="대화명 (2~20자)">
+    <button type="submit">정하기</button>
+    <button type="button" class="ybc-nick-cancel" hidden>취소</button>
+  </form>
   <div class="ybc-note" hidden></div>
   <div class="ybc-list" aria-live="polite"><div class="ybc-empty">채팅을 불러오는 중...</div></div>
   <form class="ybc-form" autocomplete="off">

@@ -24,3 +24,10 @@
 .ybc-send:disabled, .ybc-input:disabled { opacity: 0.5; cursor: default; }
 .ybc-admin { font-size: 0.8rem; opacity: 0.85; padding: 8px 12px; border-radius: 8px; background: rgba(var(--app-panel-rgb, 30,30,30), 0.35); white-space: pre-wrap; }
 .ybc-admin code { user-select: all; }
+.ybc-info button { border: 0; background: none; color: inherit; cursor: pointer; font-size: 0.75rem; text-decoration: underline; opacity: 0.85; }
+.ybc-nick { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 12px; border-radius: 10px;
+  background: rgba(var(--app-panel-rgb, 30,30,30), 0.35); font-size: 0.85rem; }
+.ybc-nick-input { flex: 1; min-width: 140px; border-radius: 8px; padding: 6px 8px; font: inherit; color: inherit;
+  background: rgba(var(--app-panel-rgb, 30,30,30), 0.6); border: 1px solid rgba(var(--app-panel-border-rgb, 128,128,128), 0.25); }
+.ybc-nick button { border: 0; border-radius: 8px; padding: 6px 12px; cursor: pointer; background: var(--app-accent, #5b8def); color: #fff; }
+.ybc-nick .ybc-nick-cancel { background: transparent; color: inherit; border: 1px solid rgba(var(--app-panel-border-rgb, 128,128,128), 0.3); }

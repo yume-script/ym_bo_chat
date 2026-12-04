@@ -32,7 +32,7 @@ def test_send_and_list_roundtrip(relay):
     assert first["ok"] and first["messages"] == [] and first["error"] == ""
     sent = fakecore.act(p, "send", {"room": "전체", "text": "  안녕하세요\x00 "})
     assert sent["ok"] and sent["message"]["text"] == "안녕하세요" and sent["message"]["mine"]
-    assert sent["message"]["nick"] == "admin" and sent["message"]["server"] == "테스트서버"
+    assert sent["message"]["nick"] == "관리자" and sent["message"]["server"] == "테스트서버"
     # 다른 서버가 쓴 글
     relay.users["other"] = "tok"
     relay.add("other", {"room": "전체", "nick": "철수", "text": "반가워요", "server": "남의서버"})
@@ -170,3 +170,29 @@ def test_failed_send_does_not_count(relay):
     assert "승인" in fakecore.act(p, "send", {"room": "전체", "text": "x"})["error"]
     relay.status = "approved"
     assert fakecore.act(p, "send", {"room": "전체", "text": "x"})["ok"]
+
+
+def test_nick_and_server_name(relay):
+    p, mod = fakecore.setup(relay.url, nick="", SERVER_NAME="")
+    st = fakecore.act(p, "state")
+    assert st["nick"] == "" and st["server"] == "books.example.net"   # 접속 주소 (포트 빼고)
+    assert "대화명" in fakecore.act(p, "send", {"room": "전체", "text": "x"})["error"]
+    assert "2~20" in fakecore.act(p, "nick", {"nick": "a"})["error"]
+    assert "@" in fakecore.act(p, "nick", {"nick": "me@evil"})["error"]
+    assert fakecore.act(p, "nick", {"nick": "  유메  미루 "})["nick"] == "유메 미루"
+    m = fakecore.act(p, "send", {"room": "전체", "text": "안녕"})["message"]
+    assert m["nick"] == "유메 미루" and m["server"] == "books.example.net"
+    # 같은 서버의 다른 사람은 같은 대화명을 못 쓴다 (대소문자 무시)
+    fakecore.SESSION.update(username="kim", role="user")
+    assert "이미" in fakecore.act(p, "nick", {"nick": "유메 미루"})["error"]
+    assert fakecore.act(p, "nick", {"nick": "김씨"})["ok"]
+    assert fakecore.act(p, "state")["nick"] == "김씨"
+    # 프록시 뒤: X-Forwarded-Host가 먼저 / IP는 이름으로 안 씀 / 설정값이 있으면 그것, 옛 기본값 BookOasis는 빈 것으로
+    fakecore.REQUEST.headers = {"X-Forwarded-Host": "books.zeeps.net"}
+    assert fakecore.act(p, "state")["server"] == "books.zeeps.net"
+    fakecore.REQUEST.headers = {"X-Forwarded-Host": "192.168.0.5:5000"}
+    assert fakecore.act(p, "state")["server"] == "books.zeeps.net"
+    fakecore.PLUGIN_CONFIG["ym_bo_chat"]["SERVER_NAME"] = "BookOasis"
+    assert fakecore.act(p, "state")["server"] == "books.zeeps.net"
+    fakecore.PLUGIN_CONFIG["ym_bo_chat"]["SERVER_NAME"] = "우리집 서재"
+    assert fakecore.act(p, "state")["server"] == "우리집 서재"
