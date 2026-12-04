@@ -1,0 +1,20 @@
+<!-- BO 채팅 떠 있는 창: 오른쪽 아래 📚 단추 → 독서도우미·채팅 작은 창 (🏠 방·전체). float.js가 Shadow DOM 안에 넣는다 -->
+<section class="ybw ybf-panel" aria-label="독서도우미 · BO 채팅" hidden>
+  <div class="ybw-head">
+    <span class="ybw-title">📚 독서도우미 · 채팅</span>
+    <span class="ybw-count" hidden></span>
+    <span class="ybw-sp"></span>
+    <button type="button" class="ybw-open" title="채팅 탭에서 크게 보기">크게 ↗</button>
+    <button type="button" class="ybf-close" title="닫기">✕</button>
+  </div>
+  <div class="ybw-rooms"></div>
+  <div class="ybw-list"><div class="ybw-empty">불러오는 중...</div></div>
+  <div class="ybw-typing" hidden></div>
+  <div class="ybw-note" hidden></div>
+  <form class="ybw-form" autocomplete="off">
+    <button type="button" class="ybw-bot" title="독서도우미 부르기" hidden>📚</button>
+    <input class="ybw-input" maxlength="300" placeholder="메시지 (Enter 보내기)">
+    <button type="submit" class="ybw-send">보내기</button>
+  </form>
+</section>
+<button type="button" class="ybf-fab" title="📚 독서도우미 · BO 채팅">📚<span class="ybf-badge" hidden></span></button>

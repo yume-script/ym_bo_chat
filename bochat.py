@@ -51,6 +51,7 @@ DEFAULTS = {
     "LOCAL_ROOM": "1",
     "PRESENCE": "1",
     "LINK_PREVIEW": "1",
+    "FLOAT": "1",
     "LOCAL_ROOM_NAME": "",
 }
 KEEP = 1000             # 방마다 기억하는 글 수 (이전 글 보기용, 이 서버가 본 글만)

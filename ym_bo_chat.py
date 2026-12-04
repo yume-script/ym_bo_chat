@@ -69,6 +69,8 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
          "description": "이 서버 접속 인원·대화명을 다른 서버에 알리고 다른 서버 인원도 봅니다 (바뀔 때만, 2분에 한 번까지)."},
         {"key": "LINK_PREVIEW", "label": "링크 미리 보기", "type": "checkbox", "default": True,
          "description": "글 속 주소의 제목·설명을 이 서버가 읽어 와 보여 줍니다 (공개 인터넷 주소만, 그림 제외)."},
+        {"key": "FLOAT", "label": "떠 있는 📚 독서도우미·채팅 창", "type": "checkbox", "default": True,
+         "description": "오른쪽 아래 📚 단추로 어느 메뉴에서든 🏠 방(독서도우미)·전체 방에서 바로 대화합니다. 채팅 탭을 볼 때는 숨습니다."},
         {"key": "WRITE_ROLE", "label": "글 쓰기", "type": "select", "default": "all",
          "options": [{"value": "all", "label": "로그인한 모두"}, {"value": "admin", "label": "관리자만 (나머지는 읽기만)"}]},
         {"key": "USER_PER_MIN", "label": "사람마다 1분에 쓸 수 있는 글 수", "type": "text", "default": "6"},
@@ -84,8 +86,8 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         {"key": "RELAY_SECRET_TOKEN", "label": "이 서버의 릴레이 비밀 토큰 (비우면 자동)", "type": "password", "default": ""},
     ]
     category_tab = {"title": "채팅", "icon": "fa-solid fa-comments", "order": 70, "sessions": "all"}
-    # 홈 위젯: 작은 채팅창 (🏠 방·전체, 독서도우미 부르기) + 왼쪽 메뉴 '채팅'에 새 글 배지를 다는 감시를 켠다
-    home_widget = {"title": "BO 채팅", "subtitle": "홈에서 바로 대화 (🏠 방에서 독서도우미 부르기)", "icon": "fa-solid fa-comments",
+    # 홈 위젯: 지금 접속 중 + 채팅에서 나눈 책 (표지). 왼쪽 메뉴 '채팅' 새 글 배지 감시와 떠 있는 📚 창도 켠다
+    home_widget = {"title": "BO 채팅", "subtitle": "지금 접속 중 · 채팅에서 나눈 책", "icon": "fa-solid fa-comments",
                    "order": 96, "limit": 1, "sessions": "all", "layout": "grid", "size": 2}
 
     def get_dashboard_data(self, db_type, limit=10):
@@ -156,7 +158,7 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
 
     def _unread(self, hub, cfg, user, ctx):
         if not cfg.enabled:
-            return {"ok": True, "enabled": False, "latest": 0, "count": 0, "rooms": {}, "preview": [], "me": user}
+            return {"ok": True, "enabled": False, "latest": 0, "count": 0, "rooms": {}, "preview": [], "me": user, "float": False}
         seen = ctx.get("seen") if isinstance(ctx.get("seen"), dict) else {}   # {방: 읽은 마지막 번호}
         count, rooms, latest, preview, mention = 0, {}, {}, [], []
         nick = bochat.get_nick(user)
@@ -179,7 +181,37 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
                 "preview": [{"id": m["id"], "nick": m["nick"], "server": m["server"], "text": (("📚 " + m["book"]["t"] + (" " + m["text"] if m["text"] else "")) if m.get("book") else ("📷 " + (m["text"] or "사진")) if m.get("img") else m["text"])[:80], "room": m["room"],
                             "room_title": _room_title(cfg, m["room"]), "bot": bool(m.get("bot")), "own": bool(m.get("own")),
                             "mention": _mentions(m, nick)} for m in preview + [x for x in mention if x not in preview]],
-                "nick": nick}
+                "nick": nick, "float": cfg.on("FLOAT")}
+
+    def _home(self, hub, cfg, user):
+        """홈 위젯: 지금 접속 중 (모든 서버) + 최근 채팅에서 나눈 책 6권 (같은 책은 한 번, 내 서재에 있으면 표시)"""
+        if not cfg.enabled:
+            return {"ok": True, "enabled": False}
+        books, have = [], set()
+        for room in _room_ids(cfg):
+            for m in hub.list(room, 0, user=user)["messages"]:
+                if m.get("book"):
+                    books.append(dict(m, _k=(m.get("at") or "", m["id"])))
+        books.sort(key=lambda m: m["_k"], reverse=True)
+        out = []
+        gw, who = self._gw(), self._who()
+        for m in books:
+            b = m["book"]
+            k = b.get("i") or (b.get("t", "") + "|" + b.get("a", ""))
+            if k in have:
+                continue
+            have.add(k)
+            try:
+                mine = bookcard.find(gw, b, *who)
+            except Exception:   # 서재를 못 읽어도 위젯은 보인다
+                mine = None
+            out.append({"book": b, "aladin": bookcard.aladin(b), "have": mine, "nick": m["nick"], "server": m["server"],
+                        "bot": bool(m.get("bot")), "room": m["room"], "room_title": _room_title(cfg, m["room"]), "at": m.get("at") or ""})
+            if len(out) >= 6:
+                break
+        online = hub.online_view(cfg) if cfg.on("PRESENCE") else hub.online_view(cfg, local=True)
+        return {"ok": True, "enabled": True, "online": online, "books": out, "float": cfg.on("FLOAT"),
+                "bot": localroom.bot_name(cfg), "bot_ready": cfg.local_on and localroom.bot_ready(cfg)}
 
     def _handle(self, action_id, ctx, user, admin):
         cfg = self._cfg()
@@ -193,6 +225,14 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         if action_id == "watch_js":   # 새 글 배지 감시 (홈 위젯·채팅 탭이 한 번 켠다)
             with open(os.path.join(bochat.PLUGIN_DIR, "watch.js"), encoding="utf-8") as f:
                 return {"ok": True, "js": f.read()}
+        if action_id == "float_js":   # 떠 있는 📚 창 (watch.js가 한 번 불러 실행)
+            out = {"ok": True}
+            for k, name in (("js", "float.js"), ("html", "float.html"), ("css", "float.css")):
+                with open(os.path.join(bochat.PLUGIN_DIR, name), encoding="utf-8") as f:
+                    out[k] = f.read()
+            return out
+        if action_id == "home":   # 홈 위젯: 지금 접속 중 + 채팅에서 나눈 책
+            return self._home(hub, cfg, user)
         if action_id == "unread":   # 방마다 새 글 수 (seen 뒤로, 내가 쓴 것 빼고) + 미리 보기
             return self._unread(hub, cfg, user, ctx)
         if action_id in ("nick", "profile_save"):   # 내 대화명·프로필 저장 (그림은 화면이 줄여서 data: 주소로)
