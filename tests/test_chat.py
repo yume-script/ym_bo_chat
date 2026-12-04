@@ -844,14 +844,18 @@ def test_live2d_character(relay):
         assert not fakecore.act(p, "live2d_file", bad)["ok"]
     models = [m for m, _ in y.live2d_models()]
     assert models[0] == "hiyori" and "akari" in models and {"hiyori", "haru", "mao", "mark", "rice", "wanko", "hijiki"} <= set(models)
-    assert "natori" not in models and "ren" not in models   # 콜라보 캐릭터는 배포 금지, 렌(Cubism 5.3)은 아직 못 그림
+    # live2d.com 샘플의 Live2D 오리지널 캐릭터 (Cubism 3~5.0 데이터가 있는 것 전부)
+    assert {"haru_greeter", "miara", "shizuku", "izumi", "epsilon", "chitose", "hibiki", "kei", "koharu", "haruto", "tororo",
+            "nito", "ni_j", "nico", "nietzsche", "nipsilon", "gantzert", "simple"} <= set(models) and len(models) == 26
+    assert not {"natori", "tsumiki", "miku", "unitychan", "zundamon", "ren"} & set(models)   # 콜라보·외부 라이선스는 넣지 않음, 렌(Cubism 5.3)은 아직 못 그림
     opts = next(c for c in y.YmBoChatMetadataProvider.config_schema if c["key"] == "LIVE2D")["options"]
     assert [o["value"] for o in opts] == models + ["off"]
     for m in models:   # 모든 모델: 설정이 맞고 파일이 다 있다, 소리 파일은 넣지 않음
         m3 = y._live2d_json(m, "model3.json")
         meta = y._live2d_json(m, "meta.json")
         groups = m3["FileReferences"].get("Motions") or {}
-        assert meta["joy"]["motion"] in groups and meta["shock"]["motion"] in groups and "Idle" in groups, m
+        assert meta["joy"]["motion"] in groups and meta["shock"]["motion"] in groups, m
+        assert "Idle" in groups or m in ("kei", "simple"), m   # 케이(말하기 모션뿐)·심플 모델은 원본에 대기 모션이 없다
         assert not any("Sound" in x for lst in groups.values() for x in lst), m
         for path in y._live2d_files(m3):
             assert os.path.exists(os.path.join(ROOT, "live2d", m, path)), (m, path)

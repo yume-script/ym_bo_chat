@@ -1,0 +1,14 @@
+{
+  "name": "시즈쿠",
+  "credit": "live2d",
+  "joy": {
+    "motion": "Tap"
+  },
+  "shock": {
+    "motion": "FlickUp"
+  },
+  "fit": {
+    "zoom": 1.6,
+    "top": 0.0
+  }
+}

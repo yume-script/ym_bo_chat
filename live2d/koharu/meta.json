@@ -1,0 +1,13 @@
+{
+  "name": "코하루",
+  "credit": "live2d",
+  "joy": {
+    "motion": "Tap"
+  },
+  "shock": {
+    "motion": "FlickUp"
+  },
+  "fit": {
+    "zoom": 1.0
+  }
+}

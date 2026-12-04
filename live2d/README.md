@@ -13,14 +13,31 @@
 | `ren/` | 렌 포스터 | CubismWebSamples `Ren` | Live2D 오리지널 캐릭터 - **데이터만** (Cubism 5.3 기능이라 지금 라이브러리로 못 그려 목록에서 숨김: `meta.json`의 `hidden`) |
 | `hijiki/` | 히지키 (고양이) | leeyj/aegis_avata `test_models/hijiki_vts` (Live2D 「토로로 & 히지키」) | Live2D 오리지널 캐릭터 |
 | `wanko/` | 완코로모치 | CubismWebSamples `Wanko` | Live2D 오리지널 캐릭터 - 떡(모치) 테마 존중 |
+| `haru_greeter/` | 하루 (접수처 직원 버전) | live2d.com 샘플 `haru_greeter_ja.zip` runtime | Live2D 오리지널 캐릭터 |
+| `miara/` | 미아라 | live2d.com 샘플 `miara_en.zip` runtime | Live2D 오리지널 캐릭터 - 디자인 변경 금지 |
+| `shizuku/` | 시즈쿠 | live2d.com 샘플 `shizuku_ja.zip` runtime | Live2D 오리지널 캐릭터 - 이름·설정 그대로 |
+| `izumi/` | 이즈미 | live2d.com 샘플 `izumi_ja.zip` runtime (일러스트 버전 - 런타임 데이터가 있는 것) | Live2D 오리지널 캐릭터 |
+| `epsilon/` | 엡실론 | live2d.com 샘플 `epsilon_ja.zip` `epsilon_pro/runtime` | Live2D 오리지널 캐릭터 |
+| `chitose/` | 치토세 | live2d.com 샘플 `chitose_ja.zip` runtime | Live2D 오리지널 캐릭터 |
+| `hibiki/` | 히비키 | live2d.com 샘플 `hibiki_ja.zip` runtime | Live2D 오리지널 캐릭터 |
+| `kei/` | 케이 | live2d.com 샘플 `kei_ko.zip` `kei_basic_free/runtime` (원본 소리 포함, 화면은 한국어 말하기 모션만·소리 없이) | Live2D 오리지널 캐릭터 |
+| `koharu/` `haruto/` | 코하루·하루토 | live2d.com 샘플 `koharu_haruto_ja.zip` runtime | Live2D 오리지널 캐릭터 |
+| `tororo/` | 토로로 (고양이) | live2d.com 샘플 `tororo_hijiki_ja.zip` `tororo/runtime` | Live2D 오리지널 캐릭터 |
+| `nito/` `ni_j/` `nico/` `nietzsche/` `nipsilon/` | 니토 (5종) | live2d.com 샘플 `nito_ja.zip` runtime (모델마다 폴더 + 공용 `motion/`) | Live2D 오리지널 캐릭터 - 2등신 비율 유지 |
+| `gantzert/` | 간체르트 & 펠릭산더 | live2d.com 샘플 `gantzert_felixander_ja.zip` runtime | Live2D 오리지널 캐릭터 |
+| `simple/` | 심플 모델 | live2d.com 샘플 `simple_ja.zip` runtime | Live2D 오리지널 캐릭터 |
 
 - Live2D 오리지널 캐릭터는 **Live2D 무상 제공 머티리얼 사용 허락 계약** 과 **Live2D Cubism 샘플 데이터 이용 약관** 을 따른다.
   - https://www.live2d.com/eula/live2d-free-material-license-agreement_en.html
   - https://www.live2d.com/en/learn/sample/model-terms/
   - 일반 사용자·소규모 사업자(직전 연 매출 1000만 엔 미만) 용도. 그 밖의 쓰임은 계약서를 확인할 것.
   - 저작권 표시: 화면(창 아래·캐릭터에 마우스)에 "This content uses sample data owned and copyrighted by Live2D Inc." 를 보인다.
-- 넣지 않은 것: 진 나토리·하루가사 츠미키 (콜라보 캐릭터 - 배포·변경 금지), 하츠네 미쿠·유니티짱·즌다몬 (외부 라이선스),
-  그 밖에 live2d.com에서만 받을 수 있는 샘플 (동의 양식을 거쳐야 받을 수 있음).
+- live2d.com 샘플 페이지(https://www.live2d.com/ko/learn/sample/)의 **Live2D 오리지널 캐릭터는 모두** 넣었다. 받은 곳: `https://cubism.live2d.com/sample-data/bin/<모델>/<모델>_<언어>.zip` 의 `runtime/` (편집용 cmo3·PSD 등은 넣지 않음)
+- 넣지 않은 것:
+  - 진 나토리·하루가사 츠미키 - 콜라보 캐릭터 (영리 이용·변경·배포 금지)
+  - 하츠네 미쿠·유니티짱 - 외부 라이선스 캐릭터, 즌다몬 - 샘플 약관의 분류표에 없음 (외부 프로젝트 캐릭터)
+  - 렌 포스터 - 데이터만 (위 표)
+  - 히요리·마크 영상용 버전, 파라미터 컨트롤러용 샘플 - 런타임 데이터(moc3)가 없는 편집·영상용 자료
 - 모델 폴더에는 **원본 파일이 모두** 들어 있다 (음성·cdi3·userdata3·VTube Studio 설정·아이콘, 아카리 원본 4096 텍스처 `akari.4096/`).
   화면은 그중 `model3.json`에 적힌 파일만 받는다 (소리 빼고, 아카리는 2048로 줄인 `texture.png`).
 - 이 플러그인이 쓰는 것: `model3.json` (쓰는 파일만) + `meta.json` (이름, 도우미가 답할 때 `joy`·불렸을 때 `shock` 모션 무리/표정, 크기 맞춤 `fit`, `credit`, `hidden`)

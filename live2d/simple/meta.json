@@ -1,0 +1,13 @@
+{
+  "name": "심플 모델",
+  "credit": "live2d",
+  "joy": {
+    "motion": "Tap"
+  },
+  "shock": {
+    "motion": "Tap"
+  },
+  "fit": {
+    "zoom": 1.0
+  }
+}

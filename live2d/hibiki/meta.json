@@ -1,0 +1,14 @@
+{
+  "name": "히비키",
+  "credit": "live2d",
+  "joy": {
+    "motion": "Tap"
+  },
+  "shock": {
+    "motion": "Flick"
+  },
+  "fit": {
+    "zoom": 2.0,
+    "top": 0.0
+  }
+}
