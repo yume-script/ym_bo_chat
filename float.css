@@ -53,3 +53,13 @@
 @keyframes ybfpop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 :host(.l2d) .ybf-panel { height: min(520px, calc(100vh - 290px)); }
 .ybf-credit { font-size: 0.62rem; color: var(--app-text-muted, #aaa); opacity: 0.7; text-align: right; margin-top: -0.2rem; }
+.ybf-chr { border: 0; background: none; cursor: pointer; font-size: 0.95rem; opacity: 0.8; padding: 0 0.15rem; }
+.ybf-chr:hover, .ybf-chr.on { opacity: 1; }
+.ybf-pick { border: 1px solid rgba(128,128,128,0.35); border-radius: 10px; padding: 0.45rem 0.5rem; background: rgba(0,0,0,0.15); }
+.ybf-pick-head { font-size: 0.78rem; font-weight: 700; margin-bottom: 0.35rem; }
+.ybf-pick-note { font-weight: 400; color: var(--app-text-muted, #aaa); font-size: 0.7rem; margin-left: 0.3rem; }
+.ybf-pick-list { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.ybf-pick-list button { border: 1px solid rgba(128,128,128,0.35); background: transparent; color: inherit; border-radius: 999px; padding: 0.15rem 0.6rem;
+  font: inherit; font-size: 0.75rem; cursor: pointer; }
+.ybf-pick-list button.on { background: var(--app-accent, #5b8def); border-color: transparent; color: #fff; }
+.ybf-pick-list button:disabled { opacity: 0.5; cursor: default; }

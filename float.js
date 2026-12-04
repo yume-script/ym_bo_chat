@@ -218,6 +218,7 @@
     { name: 'pixi.min.js', src: 'https://cdn.jsdelivr.net/npm/pixi.js@6.5.9/dist/browser/pixi.min.js', has: function () { return !!window.PIXI; } },
     { name: 'cubism4.min.js', src: 'https://cdn.jsdelivr.net/npm/pixi-live2d-display@0.4.0/dist/cubism4.min.js', has: function () { return !!(window.PIXI && window.PIXI.live2d); } }
   ];
+  var LIBVER = 'core-pixi6.5.9-l2d0.4.0';
   function fromCdn(lib) {
     return new Promise(function (ok, bad) {
       var old = document.querySelector('script[src="' + lib.src + '"]');   // 다른 플러그인이 이미 부르는 중이면 기다린다
@@ -231,7 +232,7 @@
   }
   function script(lib, info) {
     if (lib.has()) return Promise.resolve();
-    var key = location.origin + '/__ybc_live2d/lib/' + info.ver + '/' + lib.name;
+    var key = location.origin + '/__ybc_live2d/lib/' + LIBVER + '/' + lib.name;
     var store = window.caches && window.isSecureContext ? caches.open('ybc-live2d') : Promise.reject();
     return store.then(function (c) { return c.match(key).then(function (hit) { return hit ? hit.text() : Promise.reject(); }); })
       .catch(function () {
@@ -271,7 +272,9 @@
     if (!window.caches || !window.isSecureContext) return;
     caches.open('ybc-live2d').then(function (c) {
       return c.keys().then(function (ks) {
-        ks.forEach(function (k) { if (k.url.indexOf('/' + info.ver + '/') < 0) c.delete(k); });
+        ks.forEach(function (k) {   // 같은 모델의 옛 버전만 (다른 캐릭터 캐시는 남겨 다시 고를 때 빠르게)
+          if (k.url.indexOf('/__ybc_live2d/' + info.model + '/') >= 0 && k.url.indexOf('/' + info.ver + '/') < 0) c.delete(k);
+        });
       });
     }).catch(function () {});
   }
@@ -287,10 +290,14 @@
         settings.resolveURL = function (p) { return urls[p] || p; };
         var groups = (info.model3.FileReferences || {}).Motions || {};
         var exps = ((info.model3.FileReferences || {}).Expressions || []).map(function (e) { return e.Name; });
-        var canvas = shadow.querySelector('.ybf-l2d'), W = 170, H = 230;
+        var old = shadow.querySelector('.ybf-l2d'), canvas = document.createElement('canvas'), W = 170, H = 230;
+        canvas.className = 'ybf-l2d';
+        if (old) old.replaceWith(canvas); else avatar.insertBefore(canvas, avatar.firstChild);
         var app = new window.PIXI.Application({ view: canvas, width: W, height: H, backgroundAlpha: 0, antialias: true,
           resolution: Math.min(2, window.devicePixelRatio || 1), autoDensity: true });
+        var mySeq = l2dSeq;
         return window.PIXI.live2d.Live2DModel.from(settings, { autoInteract: false }).then(function (model) {
+          if (mySeq !== l2dSeq) { app.destroy(true, { children: true }); return; }   // 그 사이 다른 캐릭터를 골랐다
           var fit = meta.fit || {}, z = fit.zoom || 1;
           var sc = Math.min(W / model.width, H / model.height) * z;
           model.scale.set(sc);
@@ -298,14 +305,9 @@
           model.y = fit.top != null ? 6 - fit.top * model.height : (H - model.height) / 2;   // top: 위에서 얼마나 잘라 보일지 (몸 높이 비율)
           app.stage.addChild(model);
           model.on('hit', function () {});
-          window.addEventListener('pointermove', function (e) {   // 시선이 마우스를 따라온다
-            if (host.style.display === 'none') return;
-            var r = canvas.getBoundingClientRect();
-            model.focus(e.clientX - r.left, e.clientY - r.top);
-          }, { passive: true });
           var sayTimer = null, exTimer = null, P = window.PIXI.live2d.MotionPriority;
           L2D = {
-            model: model, app: app,
+            model: model, app: app, canvas: canvas, urls: urls,
             act: function (kind, text) {   // kind: 'joy' | 'shock' → meta.json의 모션 무리·표정
               var how = meta[kind] || {};
               try {
@@ -329,17 +331,74 @@
           };
           avatar.hidden = false; fab.hidden = true;
           avatar.title = '📚 ' + (meta.name || '') + ' · 독서도우미' + (info.credit ? '\n' + info.credit : '');
-          if (info.credit) { creditEl.textContent = info.credit; creditEl.hidden = false; }
+          creditEl.textContent = info.credit || ''; creditEl.hidden = !info.credit;
           avatar.appendChild(fabBadge);
           host.classList.add('l2d');
           oldCaches(info);
         });
       });
   }
-  if (live2d && live2d.model3 && live2d.files && window.WebGLRenderingContext) {
-    startLive2D(live2d).catch(function (e) {
+  window.addEventListener('pointermove', function (e) {   // 시선이 마우스를 따라온다
+    if (!L2D || host.style.display === 'none') return;
+    var r = L2D.canvas.getBoundingClientRect();
+    L2D.model.focus(e.clientX - r.left, e.clientY - r.top);
+  }, { passive: true });
+  var l2dSeq = 0;
+  function stopLive2D() {   // 캐릭터를 내리고 📚 단추로
+    l2dSeq++;
+    if (L2D) {
+      try { L2D.app.destroy(true, { children: true, texture: true, baseTexture: true }); } catch (e) { /* 무시 */ }
+      Object.keys(L2D.urls || {}).forEach(function (k) { URL.revokeObjectURL(L2D.urls[k]); });
+      L2D = null;
+    }
+    avatar.hidden = true; fab.hidden = false; fab.appendChild(fabBadge);
+    host.classList.remove('l2d'); creditEl.hidden = true; sayEl.hidden = true;
+  }
+  function useLive2D(info) {
+    stopLive2D();
+    if (!(info && info.model3 && info.files && window.WebGLRenderingContext)) return Promise.resolve(false);
+    var seq = l2dSeq;
+    return startLive2D(info).then(function () { return seq === l2dSeq && !!L2D; }).catch(function (e) {
       if (window.console) console.warn('[BO 채팅] 📚 도우미 캐릭터를 띄우지 못했습니다:', e && e.message);
-      avatar.hidden = true; fab.hidden = false;
+      if (seq === l2dSeq) stopLive2D();
+      return false;
     });
   }
+
+  // 🎭 캐릭터 고르기 (사람마다, 서버에 저장)
+  var chrBtn = shadow.querySelector('.ybf-chr'), pickEl = shadow.querySelector('.ybf-pick'),
+    pickList = shadow.querySelector('.ybf-pick-list'), pickNote = shadow.querySelector('.ybf-pick-note');
+  var CH = null;
+  function drawPick() {
+    pickList.textContent = '';
+    if (!CH) return;
+    var items = [{ id: '', name: '기본 (' + CH.default_name + ')' }].concat(CH.list).concat([{ id: 'off', name: '📚 단추만' }]);
+    items.forEach(function (x) {
+      var b = el('button', x.id === CH.mine ? 'on' : '', x.name); b.type = 'button';
+      b.onclick = function () { pick2d(x.id); };
+      pickList.appendChild(b);
+    });
+  }
+  function pick2d(id) {
+    if (CH && id === CH.mine) return;
+    pickList.querySelectorAll('button').forEach(function (b) { b.disabled = true; });
+    pickNote.textContent = '바꾸는 중...';
+    call('live2d_set', { model: id }).then(function (r) {
+      if (!r.ok) throw new Error(r.error || '바꾸지 못했습니다');
+      CH = r.characters; drawPick();
+      return useLive2D(r.live2d).then(function (ok) {
+        pickNote.textContent = r.live2d && !ok ? '캐릭터를 띄우지 못해 📚 단추로 보여요' : '';
+        if (ok && L2D) L2D.act('joy');
+      });
+    }).catch(function (e) { pickNote.textContent = e.message; drawPick(); });
+  }
+  chrBtn.addEventListener('click', function () {
+    pickEl.hidden = !pickEl.hidden; chrBtn.classList.toggle('on', !pickEl.hidden);
+    if (!pickEl.hidden && !CH) call('characters').then(function (r) { if (r.ok) { CH = r.characters; drawPick(); } });
+  });
+  call('characters').then(function (r) {
+    if (r.ok && r.characters && r.characters.list && r.characters.list.length) { CH = r.characters; chrBtn.hidden = false; drawPick(); }
+  }).catch(function () {});
+
+  useLive2D(live2d);
 })();

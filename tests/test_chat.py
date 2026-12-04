@@ -853,3 +853,24 @@ def test_live2d_bundled_libs_and_data(relay):
     assert os.listdir(os.path.join(ROOT, "live2d", "haru", "sounds"))
     assert os.path.exists(os.path.join(ROOT, "live2d", "akari", "akari.4096", "texture_00.png"))
     assert y._live2d_json("ren", "meta.json")["hidden"] and "ren" not in [m for m, _ in y.live2d_models()]
+
+
+def test_live2d_per_user_choice(relay):
+    p, mod = make(relay)
+    ch = fakecore.act(p, "characters")["characters"]
+    assert ch["mine"] == "" and ch["default"] == "hiyori" and ch["default_name"].startswith("히요리")
+    assert [x["id"] for x in ch["list"]][:2] == ["hiyori", "akari"]
+    r = fakecore.act(p, "live2d_set", {"model": "mao"})
+    assert r["ok"] and r["live2d"]["model"] == "mao" and r["characters"]["mine"] == "mao"
+    assert fakecore.act(p, "float_js")["live2d"]["model"] == "mao"
+    assert not fakecore.act(p, "live2d_set", {"model": "ren"})["ok"]          # 숨긴 모델
+    assert not fakecore.act(p, "live2d_set", {"model": "../x"})["ok"]
+    # 다른 사람은 기본값 그대로
+    fakecore.SESSION.update(username="kim", role="user", user_id=2)
+    assert fakecore.act(p, "float_js")["live2d"]["model"] == "hiyori"
+    assert fakecore.act(p, "live2d_set", {"model": "off"})["live2d"] is None
+    assert fakecore.act(p, "float_js")["live2d"] is None
+    fakecore.SESSION.update(username="admin", role="admin", user_id=1)
+    assert fakecore.act(p, "float_js")["live2d"]["model"] == "mao"
+    r = fakecore.act(p, "live2d_set", {"model": ""})   # 기본값으로 돌아가기
+    assert r["live2d"]["model"] == "hiyori" and r["characters"]["mine"] == ""
