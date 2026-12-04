@@ -1,0 +1,52 @@
+{
+ "Version": 3,
+ "FileReferences": {
+  "Moc": "akari.moc3",
+  "Textures": [
+   "texture.png"
+  ],
+  "Physics": "akari.physics3.json",
+  "Motions": {
+   "Idle": [
+    {
+     "File": "motions/Idle_2.motion3.json",
+     "FadeInTime": 0.5,
+     "FadeOutTime": 0.5
+    }
+   ],
+   "Joy": [
+    {
+     "File": "motions/Love.motion3.json",
+     "FadeInTime": 0.5,
+     "FadeOutTime": 0.5
+    }
+   ],
+   "Shock": [
+    {
+     "File": "motions/Shock.motion3.json",
+     "FadeInTime": 0.5,
+     "FadeOutTime": 0.5
+    }
+   ]
+  },
+  "Expressions": [
+   {
+    "Name": "joy",
+    "File": "expressions/EyesLove.exp3.json"
+   },
+   {
+    "Name": "sad",
+    "File": "expressions/EyesCry.exp3.json"
+   },
+   {
+    "Name": "angry",
+    "File": "expressions/SignAngry.exp3.json"
+   },
+   {
+    "Name": "shock",
+    "File": "expressions/SignShock.exp3.json"
+   }
+  ]
+ },
+ "Groups": []
+}

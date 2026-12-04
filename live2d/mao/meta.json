@@ -1,0 +1,14 @@
+{
+  "name": "마오 (니지이로 마오)",
+  "credit": "live2d",
+  "joy": {
+    "motion": "TapBody"
+  },
+  "shock": {
+    "motion": "TapBody"
+  },
+  "fit": {
+    "zoom": 1.9,
+    "top": 0.02
+  }
+}

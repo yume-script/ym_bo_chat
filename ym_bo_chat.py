@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 
 from flask import request, session
 
@@ -47,45 +48,66 @@ def _room_title(cfg, room):
 
 
 LIVE2D_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "live2d")
-LIVE2D_MODELS = ("akari", "hijiki")
+_ID_RE = re.compile(r"^[a-z0-9_]{1,24}$")
 
 
-def _live2d_manifest(model):
-    if model not in LIVE2D_MODELS:
-        return None
+def _live2d_json(model, name):
     try:
-        with open(os.path.join(LIVE2D_DIR, model, "model.json"), encoding="utf-8") as f:
+        with open(os.path.join(LIVE2D_DIR, model, name), encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError):
         return None
 
 
-def _live2d_files(man):
-    files = [man.get("moc"), man.get("texture"), man.get("physics")]
-    files += list((man.get("motions") or {}).values()) + list((man.get("expressions") or {}).values())
-    return [f for f in files if f]
+def live2d_models():
+    """live2d/<모델>/ 에 meta.json·model3.json이 있는 것 → [(id, 이름)] (이름 순서는 아래 ORDER 먼저)"""
+    out = []
+    try:
+        names = sorted(os.listdir(LIVE2D_DIR))
+    except OSError:
+        return out
+    for m in names:
+        meta = _live2d_json(m, "meta.json") if _ID_RE.match(m) else None
+        if meta and os.path.exists(os.path.join(LIVE2D_DIR, m, "model3.json")):
+            out.append((m, str(meta.get("name") or m)))
+    order = ["akari", "hiyori", "haru", "mao", "rice", "mark", "hijiki", "wanko"]
+    return sorted(out, key=lambda x: (order.index(x[0]) if x[0] in order else 99, x[0]))
+
+
+def _live2d_files(m3):
+    fr = (m3 or {}).get("FileReferences") or {}
+    files = [fr.get("Moc")] + list(fr.get("Textures") or []) + [fr.get("Physics"), fr.get("Pose")]
+    files += [x.get("File") for lst in (fr.get("Motions") or {}).values() for x in lst]
+    files += [e.get("File") for e in (fr.get("Expressions") or [])]
+    return [f for f in files if isinstance(f, str) and f and ".." not in f.replace("\\", "/").split("/")]
 
 
 def live2d_info(cfg):
     """떠 있는 창의 캐릭터 (끄면 None). ver는 파일이 바뀌면 바뀌어 브라우저 캐시를 새로 받게 한다"""
     model = cfg.text("LIVE2D")
-    man = _live2d_manifest(model)
-    if not man:
+    if not _ID_RE.match(model):
         return None
-    sig = []
-    for f in _live2d_files(man):
+    meta, m3 = _live2d_json(model, "meta.json"), _live2d_json(model, "model3.json")
+    if not meta or not m3:
+        return None
+    files, sig = _live2d_files(m3), []
+    for f in files:
         try:
-            st = os.stat(os.path.join(LIVE2D_DIR, model, f))
-            sig.append("%s:%d" % (f, st.st_size))
+            sig.append("%s:%d" % (f, os.stat(os.path.join(LIVE2D_DIR, model, f)).st_size))
         except OSError:
             return None
     ver = hashlib.md5(("%s|%s|%s" % (_version(), model, ",".join(sig))).encode("utf-8")).hexdigest()[:12]
-    return {"model": model, "ver": ver, "manifest": man}
+    return {"model": model, "ver": ver, "files": files, "model3": m3, "meta": meta,
+            "credit": LIVE2D_CREDIT if meta.get("credit") == "live2d" else ""}
+
+
+LIVE2D_CREDIT = "This content uses sample data owned and copyrighted by Live2D Inc."
 
 
 def live2d_file(model, path):
-    man = _live2d_manifest(str(model or ""))
-    if not man or path not in _live2d_files(man):
+    model = str(model or "")
+    m3 = _live2d_json(model, "model3.json") if _ID_RE.match(model) else None
+    if not m3 or path not in _live2d_files(m3):
         return {"ok": False, "error": "없는 파일입니다."}
     with open(os.path.join(LIVE2D_DIR, model, path), "rb") as f:
         return {"ok": True, "b64": base64.b64encode(f.read()).decode("ascii")}
@@ -119,8 +141,9 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         {"key": "FLOAT", "label": "떠 있는 📚 독서도우미·채팅 창", "type": "checkbox", "default": True,
          "description": "오른쪽 아래 📚 단추로 어느 메뉴에서든 🏠 방(독서도우미)·전체 방에서 바로 대화합니다. 채팅 탭을 볼 때는 숨습니다."},
         {"key": "LIVE2D", "label": "📚 도우미 캐릭터 (Live2D)", "type": "select", "default": "akari",
-         "options": [{"value": "akari", "label": "아카리"}, {"value": "hijiki", "label": "히지키 (고양이)"}, {"value": "off", "label": "끄기 (📚 단추만)"}],
-         "description": "떠 있는 창의 📚 단추 대신 움직이는 캐릭터를 띄웁니다. 그리는 라이브러리는 Live2D 공식·jsDelivr에서 받습니다. 모델: Live2D Inc. 샘플 (Live2D 무상 제공 머티리얼 사용 허락 계약)."},
+         "options": [{"value": m, "label": n} for m, n in live2d_models()] + [{"value": "off", "label": "끄기 (📚 단추만)"}],
+         "description": "떠 있는 창의 📚 단추 대신 움직이는 캐릭터를 띄웁니다. 그리는 라이브러리는 Live2D 공식·jsDelivr에서 받습니다. "
+                        "아카리 말고는 Live2D Inc. 샘플 (Live2D 무상 제공 머티리얼 사용 허락 계약 · 샘플 데이터 이용 약관) - 플러그인 live2d/README.md"},
         {"key": "WRITE_ROLE", "label": "글 쓰기", "type": "select", "default": "all",
          "options": [{"value": "all", "label": "로그인한 모두"}, {"value": "admin", "label": "관리자만 (나머지는 읽기만)"}]},
         {"key": "USER_PER_MIN", "label": "사람마다 1분에 쓸 수 있는 글 수", "type": "text", "default": "6"},

@@ -1,0 +1,13 @@
+{
+  "name": "완코 (완코로모치)",
+  "credit": "live2d",
+  "joy": {
+    "motion": "TapBody"
+  },
+  "shock": {
+    "motion": "TapBody"
+  },
+  "fit": {
+    "zoom": 1.3
+  }
+}

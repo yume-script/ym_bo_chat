@@ -1,0 +1,16 @@
+{
+  "name": "아카리",
+  "credit": "vts",
+  "joy": {
+    "motion": "Joy",
+    "exp": "joy"
+  },
+  "shock": {
+    "motion": "Shock",
+    "exp": "shock"
+  },
+  "fit": {
+    "zoom": 2.0,
+    "top": 0.0
+  }
+}

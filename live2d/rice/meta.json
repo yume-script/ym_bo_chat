@@ -1,0 +1,14 @@
+{
+  "name": "라이스 (라이스 글래스필드)",
+  "credit": "live2d",
+  "joy": {
+    "motion": "TapBody"
+  },
+  "shock": {
+    "motion": "TapBody"
+  },
+  "fit": {
+    "zoom": 2.6,
+    "top": 0.05
+  }
+}
