@@ -51,9 +51,14 @@
   이어서 묻는 창에서 [확인]을 누르면 이 서버 사람들이 쓴 글은 릴레이에서도 지웁니다 (한 번에 최대 2000개).
 - **🏠 개인서버 방**: [전체] 옆에 [🏠 사용 중인 도메인] 방이 있습니다. 같은 BookOasis 서버(도메인)로 들어온 사람끼리만 보이고,
   글·그림은 이 서버 `plugins/data/ym_bo_chat/local_room.json`, `local_img/`에만 저장됩니다 (릴레이를 쓰지 않음, 최근 500개).
-- **독서도우미**: 🏠 방에서 `@독서도우미`(또는 `@도우미`, 📚 단추)라고 부르면 LiteLLM에 최근 대화 20개를 보내 받은 답을 방에 올립니다.
-  방 사람 모두가 함께 보고 이어서 대화할 수 있습니다. `LLM_BASE_URL`과 `LLM_MODEL`을 넣어야 켜집니다.
-  LiteLLM 예: `http://litellm:4000/v1` (뒤에 `/chat/completions`를 붙여 부름), 모델은 LiteLLM `model_name`.
+- **독서도우미**: 🏠 방에서 `@독서도우미`(또는 `@도우미`, 📚 단추)라고 부르면 고른 AI에 최근 대화 20개를 보내 받은 답을 방에 올립니다.
+  방 사람 모두가 함께 보고 이어서 대화할 수 있습니다. 설정 '독서도우미 AI 연결 방식'(`LLM_PROVIDER`)에서 고릅니다.
+  - **LiteLLM** (기본): `LLM_BASE_URL`(예: `http://litellm:4000/v1`, 뒤에 `/chat/completions`를 붙여 부름)과 `LLM_MODEL`(LiteLLM `model_name`)
+  - **ChatGPT (OpenAI API)**: `LLM_API_KEY`와 `LLM_MODEL`(예: `gpt-5-mini`). 주소는 비우면 `https://api.openai.com/v1`
+  - **Claude (Anthropic API)**: `LLM_API_KEY`만 넣으면 됩니다. 모델은 비우면 `claude-opus-5-5` (예: `claude-sonnet-5-5`, `claude-haiku-5-5`).
+    채팅 답이라 노력(effort)을 `low`로 보내고, 최신 모델은 거절되면 다른 Claude 모델이 이어 답하게(`fallbacks: "default"`) 합니다.
+  - **Gemini (Google AI API)**: `LLM_API_KEY`와 `LLM_MODEL`(예: `gemini-2.5-flash`). 주소는 비우면 `https://generativelanguage.googleapis.com/v1beta`
+  - 키는 각 회사 콘솔(platform.openai.com, platform.claude.com, aistudio.google.com)에서 만들고, 쓴 만큼 그 회사에 요금이 나갑니다.
 - **답장·공감**: 글의 [답장]으로 원래 글을 붙여 답하고, 😊로 👍 ❤️ 😂 😮 😢 📖 공감을 남깁니다 (릴레이 room `@react`).
 - **링크·꾸미기**: 주소는 링크가 되고 제목·설명 미리 보기가 붙습니다 (서버가 공개 주소만 읽음). `**굵게**`, `` `코드` ``, `@대화명`.
 - **지금 접속 중**: 위에 접속 인원과 서버별 대화명. 서버끼리는 릴레이 room `@presence`로 알립니다 (바뀔 때만, 2분에 한 번까지).
@@ -76,9 +81,10 @@
 | LOCAL_ROOM | 켬 | 🏠 개인서버 방 |
 | LOCAL_ROOM_NAME | (비움 = 도메인) | 🏠 방 이름 |
 | BOT_ENABLED | 켬 | 독서도우미 |
-| LLM_BASE_URL | | LiteLLM(OpenAI 호환) 주소, 예: http://litellm:4000/v1 |
-| LLM_API_KEY | | LiteLLM 키 (없으면 비움) |
-| LLM_MODEL | | LiteLLM 모델 이름 |
+| LLM_PROVIDER | litellm | 독서도우미 AI 연결 방식: litellm / openai / anthropic / gemini |
+| LLM_BASE_URL | | AI 주소 (LiteLLM은 필수, 예: http://litellm:4000/v1 / 나머지는 비우면 공식 주소) |
+| LLM_API_KEY | | AI API 키 (LiteLLM은 없으면 비움) |
+| LLM_MODEL | | AI 모델 이름 (Claude는 비우면 claude-opus-5-5) |
 | BOT_NAME | 독서도우미 | 부르는 이름 (`@이름`) |
 | BOT_PROMPT | (기본 독서도우미) | 도우미 성격·지시 |
 | PRESENCE | 켬 | 지금 접속 중 알리기·보기 |

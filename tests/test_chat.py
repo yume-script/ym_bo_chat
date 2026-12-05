@@ -414,7 +414,7 @@ import time  # noqa: E402
 
 
 class FakeLLM:
-    """LiteLLM 흉내 (OpenAI 호환 /v1/chat/completions)"""
+    """LiteLLM·OpenAI(/chat/completions)·Claude(/messages)·Gemini(:generateContent) 흉내"""
     def __init__(self, answer="안녕하세요, 독서도우미예요!", status=200, delay=0):
         self.bodies, self.headers = [], []
         me = self
@@ -429,8 +429,17 @@ class FakeLLM:
                 me.headers.append(dict(self.headers))
                 me.path = self.path
                 time.sleep(delay)
-                out = json.dumps({"choices": [{"message": {"role": "assistant", "content": answer}}]} if status == 200
-                                 else {"error": "bad model"}).encode()
+                if status != 200:
+                    d = {"error": "bad model"}
+                elif self.path.endswith("/messages"):        # Claude (Anthropic Messages API)
+                    d = {"type": "message", "role": "assistant", "stop_reason": "refusal" if answer == "REFUSE" else "end_turn",
+                         "content": [] if answer == "REFUSE" else
+                         [{"type": "thinking", "thinking": ""}, {"type": "text", "text": answer}]}
+                elif ":generateContent" in self.path:        # Gemini
+                    d = {"candidates": [{"content": {"role": "model", "parts": [{"text": answer}]}, "finishReason": "STOP"}]}
+                else:                                        # LiteLLM·OpenAI
+                    d = {"choices": [{"message": {"role": "assistant", "content": answer}}]}
+                out = json.dumps(d).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
@@ -945,3 +954,70 @@ def test_char_image(relay):
     assert r["ok"] and r["characters"]["mine"] == "" and r["live2d"]["model"] == "hiyori" and not r["characters"]["has_image"]
     fl = open(os.path.join(ROOT, "float.js"), encoding="utf-8").read()
     assert "char_image_put" in fl and "useImage" in fl and "ybf-pick-file" in open(os.path.join(ROOT, "float.html"), encoding="utf-8").read()
+
+
+def test_doumi_providers(relay):
+    """연결 방식: LiteLLM(예전 그대로)·ChatGPT·Claude·Gemini - 주소·모델·키, 보내는 모양, 받는 모양"""
+    _, mod = make(relay)
+    lr = mod.localroom
+    msgs = [{"role": "system", "content": "너는 독서도우미"}, {"role": "assistant", "content": "앞선 답"},
+            {"role": "user", "content": "김: 안녕"}, {"role": "user", "content": "이: 추천해 줘"},
+            {"role": "assistant", "content": "답1"}, {"role": "user", "content": "김: 고마워"}]
+    llm = FakeLLM(answer="좋은 책이에요")
+    try:
+        # 준비됐나: LiteLLM은 주소·모델, 나머지는 키 (Claude는 모델을 비우면 기본값)
+        assert not lr.bot_ready({"LLM_PROVIDER": "litellm", "LLM_MODEL": "m"})
+        assert lr.bot_ready({"LLM_PROVIDER": "litellm", "LLM_BASE_URL": "http://x/v1", "LLM_MODEL": "m"})
+        assert not lr.bot_ready({"LLM_PROVIDER": "anthropic"}) and lr.bot_ready({"LLM_PROVIDER": "anthropic", "LLM_API_KEY": "k"})
+        assert lr.llm_conf({"LLM_PROVIDER": "anthropic"})[1:3] == ("https://api.anthropic.com/v1", "claude-opus-5-5")
+        assert not lr.bot_ready({"LLM_PROVIDER": "openai", "LLM_API_KEY": "k"})            # 모델 이름 필요
+        assert lr.bot_ready({"LLM_PROVIDER": "gemini", "LLM_API_KEY": "k", "LLM_MODEL": "gemini-2.5-flash"})
+        assert lr.provider({"LLM_PROVIDER": "이상한값"}) == "litellm" and lr.provider({}) == "litellm"
+        # ChatGPT: Bearer, max_completion_tokens (temperature 없음)
+        assert lr.call_llm({"LLM_PROVIDER": "openai", "LLM_BASE_URL": llm.url, "LLM_API_KEY": "sk-o", "LLM_MODEL": "gpt-x"}, msgs) == "좋은 책이에요"
+        b, h = llm.bodies[-1], llm.headers[-1]
+        assert llm.path == "/v1/chat/completions" and h["Authorization"] == "Bearer sk-o" and b["model"] == "gpt-x"
+        assert "max_completion_tokens" in b and "temperature" not in b and "max_tokens" not in b and b["messages"] == msgs
+        # Claude: x-api-key·anthropic-version, system 따로, 앞뒤 도우미 글 빼고 user로 시작·끝, 생각 블록은 빼고 글만
+        assert lr.call_llm({"LLM_PROVIDER": "anthropic", "LLM_BASE_URL": llm.url, "LLM_API_KEY": "sk-a"}, msgs) == "좋은 책이에요"
+        b, h = llm.bodies[-1], {k.lower(): v for k, v in llm.headers[-1].items()}
+        assert llm.path == "/v1/messages" and h["x-api-key"] == "sk-a" and h["anthropic-version"] == "2026-10-21"
+        assert "authorization" not in h and b["model"] == "claude-opus-5-5" and b["system"] == "너는 독서도우미"
+        assert [m["role"] for m in b["messages"]] == ["user", "user", "assistant", "user"]
+        assert "temperature" not in b and b["output_config"] == {"effort": "low"} and b["max_tokens"] >= 4000
+        assert b["fallbacks"] == "default" and h["anthropic-beta"] == "server-side-fallback-2026-07-01"
+        lr.call_llm({"LLM_PROVIDER": "anthropic", "LLM_BASE_URL": llm.url, "LLM_API_KEY": "sk-a", "LLM_MODEL": "claude-haiku-4-5"}, msgs)
+        b, h = llm.bodies[-1], {k.lower(): v for k, v in llm.headers[-1].items()}
+        assert "fallbacks" not in b and "anthropic-beta" not in h and "output_config" not in b   # 옛 모델엔 새 기능을 보내지 않음
+        # Gemini: x-goog-api-key, models/<모델>:generateContent, user·model 번갈아 (이어진 글은 합침)
+        assert lr.call_llm({"LLM_PROVIDER": "gemini", "LLM_BASE_URL": llm.url, "LLM_API_KEY": "g-k", "LLM_MODEL": "gemini-2.5-flash"}, msgs) == "좋은 책이에요"
+        b, h = llm.bodies[-1], {k.lower(): v for k, v in llm.headers[-1].items()}
+        assert llm.path == "/v1/models/gemini-2.5-flash:generateContent" and h["x-goog-api-key"] == "g-k" and "authorization" not in h
+        assert b["systemInstruction"] == {"parts": [{"text": "너는 독서도우미"}]}
+        assert [c["role"] for c in b["contents"]] == ["user", "model", "user"]
+        assert b["contents"][0]["parts"][0]["text"] == "김: 안녕\n이: 추천해 줘"
+        # 키가 없으면 부르지 않고 알려 줌
+        with pytest.raises(ValueError):
+            lr.call_llm({"LLM_PROVIDER": "openai", "LLM_MODEL": "gpt-x"}, msgs)
+    finally:
+        llm.stop()
+    # Claude가 거절하면 알림 (빈 답 대신)
+    llm = FakeLLM(answer="REFUSE")
+    try:
+        with pytest.raises(RuntimeError, match="답할 수 없"):
+            lr.call_llm({"LLM_PROVIDER": "anthropic", "LLM_BASE_URL": llm.url, "LLM_API_KEY": "k"}, msgs)
+    finally:
+        llm.stop()
+
+
+def test_doumi_with_claude_in_room(relay):
+    """방에서 '@독서도우미' → Claude 방식으로 답"""
+    llm = FakeLLM(answer="클로드가 추천해요")
+    try:
+        p, _ = make(relay, LLM_PROVIDER="anthropic", LLM_BASE_URL=llm.url, LLM_API_KEY="sk-a")
+        assert fakecore.act(p, "state")["bot_ready"]
+        fakecore.act(p, "send", {"room": "@local", "text": "@독서도우미 추천해 줘"})
+        got = wait_for(lambda: [m for m in fakecore.act(p, "list", {"room": "@local"})["messages"] if m["bot"]])
+        assert got[0]["text"] == "클로드가 추천해요" and llm.path == "/v1/messages"
+    finally:
+        llm.stop()

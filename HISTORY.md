@@ -1,5 +1,14 @@
 # 변경 이력
 
+## 2.8.0
+- 독서도우미 AI 연결 방식 고르기 (`LLM_PROVIDER`): LiteLLM(기본, 예전 그대로) / ChatGPT(OpenAI API) / Claude(Anthropic API) / Gemini(Google AI API)
+  - ChatGPT·Claude·Gemini는 API 키만 넣으면 공식 주소로 바로 부른다 (주소를 넣으면 프록시로)
+  - Claude: `/v1/messages`, `anthropic-version: 2026-10-21`, 모델 기본값 `claude-opus-5-5`, effort `low`,
+    최신 모델은 거절 시 서버 쪽 이어 받기(`fallbacks: "default"`). 거절되면 그렇다고 알린다
+  - ChatGPT: `max_completion_tokens` (새 모델은 `max_tokens`·`temperature`를 받지 않음)
+  - Gemini: `models/<모델>:generateContent`, 시스템 지시는 `systemInstruction`, 이어진 같은 쪽 글은 합쳐 user·model 번갈아
+  - 바깥 라이브러리 없이 (플러그인에 설치할 것 없음)
+
 ## 2.7.1
 - 폰 크기 화면에서는 떠 있는 📚 도우미가 나오지 않는다
   - 기준: 화면 폭 600px 이하, 눕힌 폰(높이 500px 이하 + 터치), 또는 짧은 쪽이 600px 이하인 터치 기기 (모바일 viewport 설정이 없는 페이지 대비)
