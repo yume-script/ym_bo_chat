@@ -1,5 +1,13 @@
 # 변경 이력
 
+## 2.10.1
+- 캐릭터 받기를 Live2D 공식 사이트 대신 **BO 채팅 GitHub 저장소**에서: `live2d-models` 브랜치
+  (`https://raw.githubusercontent.com/yume-script/ym_bo_chat/live2d-models/<모델>/`)에 쓰는 파일만 두고 하나씩 받는다
+  - 큰 공식 zip(편집용 파일 포함, 최대 128MB)을 받을 필요가 없다. 모두 받아도 약 82MB
+  - 받을 수 있는 곳을 이 저장소(`raw.githubusercontent.com/yume-script/ym_bo_chat/`)로 좁혔다
+  - 아카리는 다시 2048로 줄인 텍스처
+  - 플러그인 업데이트는 main 만 받으므로 모델 브랜치는 업데이트 크기에 들어가지 않는다
+
 ## 2.10.0
 - 📚 도우미 캐릭터 모델을 플러그인에서 빼고, 환경설정에서 받게 했다 (플러그인 115MB → 6MB, 저장소를 통째로 받는 업데이트가 시간 제한에 걸리던 문제)
   - 플러그인에는 기본 히요리만. 나머지 25종은 `live2d/<모델>/`에 `meta.json`(이름·크기·받을 곳)과 `model3.json`만 둔다

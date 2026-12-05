@@ -11,8 +11,7 @@
     "zoom": 1.4
   },
   "source": {
-    "zip": "https://cubism.live2d.com/sample-data/bin/gantzert_felixander/gantzert_felixander_ja.zip",
-    "dir": "runtime/"
+    "raw": "https://raw.githubusercontent.com/yume-script/ym_bo_chat/live2d-models/gantzert/"
   },
   "size": 14414903
 }

@@ -11,8 +11,7 @@
     "zoom": 1.2
   },
   "source": {
-    "zip": "https://cubism.live2d.com/sample-data/bin/nito/nito_ja.zip",
-    "dir": "runtime/"
+    "raw": "https://raw.githubusercontent.com/yume-script/ym_bo_chat/live2d-models/nipsilon/"
   },
   "size": 3722735
 }

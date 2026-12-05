@@ -6,9 +6,10 @@ live2d/<모델>/ 에는 meta.json (이름·크기·받을 곳 source) 과 model3
 받은 파일은 데이터 폴더 (plugins/data/ym_bo_chat/live2d/<모델>/) 에 둔다 - 플러그인을 업데이트해도 남는다.
 
 받을 곳 (meta.json source, 저장소에 적힌 것만):
-- {"zip": 공식 샘플 zip 주소, "dir": zip 안 runtime 폴더} - cubism.live2d.com 샘플 (편집용 파일까지 든 zip 이라 통째로 받아
-  model3.json 에 적힌 파일만 꺼낸다. 같은 zip 을 쓰는 모델(니토 5종, 토로로·히지키, 코하루·하루토)은 한 번에)
-- {"raw": 파일 하나씩 받을 주소 앞부분} - GitHub (Live2D/CubismWebSamples 등, 커밋 고정)
+- {"raw": 파일 하나씩 받을 주소 앞부분} - BO 채팅 GitHub 저장소의 live2d-models 브랜치
+  (https://raw.githubusercontent.com/yume-script/ym_bo_chat/live2d-models/<모델>/). 지금 모델은 모두 이것.
+- {"zip": zip 주소, "dir": zip 안 폴더} - zip 을 통째로 받아 model3.json 에 적힌 파일만 꺼낸다
+  (같은 zip 을 쓰는 모델은 한 번에). 지금은 쓰지 않지만 받을 곳을 바꿀 때를 위해 남겨 둔다
 """
 import json
 import logging
@@ -23,7 +24,8 @@ import zipfile
 
 log = logging.getLogger(__name__)
 
-HOSTS = ("cubism.live2d.com", "raw.githubusercontent.com")   # 받을 수 있는 곳
+HOSTS = ("raw.githubusercontent.com",)   # 받을 수 있는 곳
+PATH_PREFIX = "/yume-script/ym_bo_chat/"   # 그중 BO 채팅 저장소만
 SCHEMES = ("https",)
 ZIP_MAX = 300 * 1024 * 1024
 FILE_MAX = 40 * 1024 * 1024
@@ -43,7 +45,7 @@ def status():
 
 def _check_url(url):
     u = urllib.parse.urlparse(url)
-    if u.scheme not in SCHEMES or u.hostname not in HOSTS:
+    if u.scheme not in SCHEMES or u.hostname not in HOSTS or not u.path.startswith(PATH_PREFIX):
         raise ValueError("받을 수 없는 주소: %s" % url)
     return url
 

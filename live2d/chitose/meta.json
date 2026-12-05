@@ -12,8 +12,7 @@
     "top": 0.0
   },
   "source": {
-    "zip": "https://cubism.live2d.com/sample-data/bin/chitose/chitose_ja.zip",
-    "dir": "runtime/"
+    "raw": "https://raw.githubusercontent.com/yume-script/ym_bo_chat/live2d-models/chitose/"
   },
   "size": 2076845
 }

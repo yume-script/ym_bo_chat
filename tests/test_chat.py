@@ -887,12 +887,8 @@ def test_live2d_character(relay):
         assert sorted(os.listdir(os.path.join(ROOT, "live2d", m))) == ["meta.json", "model3.json"], m
         src = meta["source"]
         assert meta["size"] > 0 and y._get_plan(m), m
-        url = src.get("zip") or src.get("raw")
-        assert url.startswith(("https://cubism.live2d.com/sample-data/bin/", "https://raw.githubusercontent.com/")), m
-        if "raw" in src:   # GitHub 은 커밋 고정
-            assert re.search(r"/[0-9a-f]{40}/", url) and url.endswith("/"), m
-        else:
-            assert url.endswith(".zip") and src["dir"].endswith("runtime/"), m
+        # BO 채팅 저장소의 live2d-models 브랜치 (main 은 플러그인 업데이트가 통째로 받으므로 모델을 두지 않는다)
+        assert src == {"raw": "https://raw.githubusercontent.com/yume-script/ym_bo_chat/live2d-models/%s/" % m}, m
         # 받기 전에 관리자가 고른 기본값이면 히요리로 보인다
         p2, _ = make(relay, LIVE2D=m)
         assert fakecore.act(p2, "float_js")["live2d"]["model"] == "hiyori"
@@ -1011,8 +1007,8 @@ def test_live2d_download(relay):
             return {"raw": base + "/raw/Mark/"}, fs
         return {"zip": base + "/zip/none.zip", "dir": "runtime/"}, fs
 
-    old = (g.HOSTS, g.SCHEMES)
-    y._get_plan, g.HOSTS, g.SCHEMES = plan, ("127.0.0.1",), ("http",)
+    old = (g.HOSTS, g.SCHEMES, g.PATH_PREFIX)
+    y._get_plan, g.HOSTS, g.SCHEMES, g.PATH_PREFIX = plan, ("127.0.0.1",), ("http",), "/"
     try:
         def wait():
             for _ in range(200):
@@ -1023,7 +1019,7 @@ def test_live2d_download(relay):
 
         cat = {m["id"]: m for m in fakecore.act(p, "live2d_catalog")["models"]}
         assert cat["hiyori"]["ready"] and cat["hiyori"]["bundled"] and not cat["mark"]["ready"] and cat["mark"]["can_get"]
-        assert cat["chitose"]["size"] > 0 and cat["chitose"]["src"] == "live2d.com" and cat["mark"]["src"] == "GitHub"
+        assert cat["chitose"]["size"] > 0 and cat["mark"]["src"] == "BO 채팅 GitHub"
         # 관리자만
         fakecore.SESSION.update(username="kim", role="user", user_id=2)
         for a in ("live2d_catalog", "live2d_get", "live2d_del"):
@@ -1056,14 +1052,15 @@ def test_live2d_download(relay):
         assert r["ok"] and not {m["id"]: m for m in r["models"]}["chitose"]["ready"]
         assert fakecore.act(p, "float_js")["live2d"]["model"] == "hiyori"
         # 받을 수 있는 곳만 (적힌 주소라도 다른 호스트·http 는 거절)
-        g.HOSTS, g.SCHEMES = old
-        for u in ("http://cubism.live2d.com/x.zip", "https://evil.example/x.zip", "file:///etc/passwd"):
+        g.HOSTS, g.SCHEMES, g.PATH_PREFIX = old
+        for u in ("http://raw.githubusercontent.com/yume-script/ym_bo_chat/live2d-models/x", "https://evil.example/yume-script/ym_bo_chat/x",
+                  "https://raw.githubusercontent.com/other/repo/main/x.moc3", "https://cubism.live2d.com/x.zip", "file:///etc/passwd"):
             with pytest.raises(ValueError):
                 g._check_url(u)
-        g._check_url("https://cubism.live2d.com/sample-data/bin/nito/nito_ja.zip")
+        g._check_url("https://raw.githubusercontent.com/yume-script/ym_bo_chat/live2d-models/mark/Mark.moc3")
     finally:
         y._get_plan = real_plan
-        g.HOSTS, g.SCHEMES = old
+        g.HOSTS, g.SCHEMES, g.PATH_PREFIX = old
         srv.shutdown()
 
 

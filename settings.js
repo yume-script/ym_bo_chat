@@ -44,7 +44,7 @@
     r.models.forEach(function (m) {
       var tr = el('tr'), st = el('td'), act = el('td', 'ybs-l2d-act');
       tr.appendChild(el('th', '', m.name));
-      tr.appendChild(el('td', '', m.bundled ? '플러그인에 포함' : mb(m.size) + ' · ' + m.src));
+      tr.appendChild(el('td', '', m.bundled ? '플러그인에 포함' : mb(m.size)));
       if (m.state === 'get' || m.state === 'wait') {
         busy = true;
         st.textContent = m.state === 'wait' ? '⏳ 기다리는 중' : '⬇ 받는 중' + (m.done ? ' (' + mb(m.done) + ')' : '');
