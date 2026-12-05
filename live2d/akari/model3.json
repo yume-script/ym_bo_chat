@@ -3,7 +3,7 @@
  "FileReferences": {
   "Moc": "akari.moc3",
   "Textures": [
-   "texture.png"
+   "akari.4096/texture_00.png"
   ],
   "Physics": "akari.physics3.json",
   "Motions": {

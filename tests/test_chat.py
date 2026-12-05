@@ -3,6 +3,7 @@ import ast
 import json
 import base64
 import os
+import re
 import sys
 
 import pytest
@@ -841,6 +842,15 @@ def test_home_and_float(relay):
     assert fakecore.act(p3, "home") == {"ok": True, "enabled": False}
 
 
+def fake_install(y, *models):
+    """받은 것처럼: 모델 파일을 데이터 폴더에 (내용은 가짜)"""
+    for m in models:
+        for f in y._live2d_files(y._live2d_json(m, "model3.json")):
+            path = os.path.join(y.live2d_data(), m, *f.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + m.encode())
+
+
 def test_live2d_character(relay):
     import base64
     p, mod = make(relay)
@@ -851,8 +861,8 @@ def test_live2d_character(relay):
     tex = l2["model3"]["FileReferences"]["Textures"][0]
     got = fakecore.act(p, "live2d_file", {"model": "hiyori", "path": tex})
     assert got["ok"] and base64.b64decode(got["b64"])[:8] == b"\x89PNG\r\n\x1a\n"
-    for bad in ({"model": "akari", "path": "../../ym_bo_chat.py"}, {"model": "akari", "path": "meta.json"},
-                {"model": "../akari", "path": tex}, {"model": "x", "path": tex}):
+    for bad in ({"model": "hiyori", "path": "../../ym_bo_chat.py"}, {"model": "hiyori", "path": "meta.json"},
+                {"model": "../hiyori", "path": tex}, {"model": "x", "path": tex}, {"model": "mao", "path": "Mao.moc3"}):
         assert not fakecore.act(p, "live2d_file", bad)["ok"]
     models = [m for m, _ in y.live2d_models()]
     assert models[0] == "hiyori" and "akari" in models and {"hiyori", "haru", "mao", "mark", "rice", "wanko", "hijiki"} <= set(models)
@@ -862,18 +872,37 @@ def test_live2d_character(relay):
     assert not {"natori", "tsumiki", "miku", "unitychan", "zundamon", "ren"} & set(models)   # 콜라보·외부 라이선스는 넣지 않음, 렌(Cubism 5.3)은 아직 못 그림
     opts = next(c for c in y.YmBoChatMetadataProvider.config_schema if c["key"] == "LIVE2D")["options"]
     assert [o["value"] for o in opts] == models + ["off"]
-    for m in models:   # 모든 모델: 설정이 맞고 파일이 다 있다, 소리 파일은 넣지 않음
+    assert [m for m, _ in y.live2d_models(ready=True)] == ["hiyori"]   # 플러그인에는 히요리만 들어 있다
+    for m in models:   # 모든 모델: 설정이 맞고, 히요리 말고는 받을 곳·크기가 적혀 있다, 소리 파일은 쓰지 않음
         m3 = y._live2d_json(m, "model3.json")
         meta = y._live2d_json(m, "meta.json")
         groups = m3["FileReferences"].get("Motions") or {}
         assert meta["joy"]["motion"] in groups and meta["shock"]["motion"] in groups, m
         assert "Idle" in groups or m in ("kei", "simple"), m   # 케이(말하기 모션뿐)·심플 모델은 원본에 대기 모션이 없다
         assert not any("Sound" in x for lst in groups.values() for x in lst), m
-        for path in y._live2d_files(m3):
-            assert os.path.exists(os.path.join(ROOT, "live2d", m, path)), (m, path)
+        if m == "hiyori":
+            for path in y._live2d_files(m3):
+                assert os.path.exists(os.path.join(ROOT, "live2d", m, path)), (m, path)
+            continue
+        assert sorted(os.listdir(os.path.join(ROOT, "live2d", m))) == ["meta.json", "model3.json"], m
+        src = meta["source"]
+        assert meta["size"] > 0 and y._get_plan(m), m
+        url = src.get("zip") or src.get("raw")
+        assert url.startswith(("https://cubism.live2d.com/sample-data/bin/", "https://raw.githubusercontent.com/")), m
+        if "raw" in src:   # GitHub 은 커밋 고정
+            assert re.search(r"/[0-9a-f]{40}/", url) and url.endswith("/"), m
+        else:
+            assert url.endswith(".zip") and src["dir"].endswith("runtime/"), m
+        # 받기 전에 관리자가 고른 기본값이면 히요리로 보인다
         p2, _ = make(relay, LIVE2D=m)
+        assert fakecore.act(p2, "float_js")["live2d"]["model"] == "hiyori"
+        fake_install(y, m)
         info = fakecore.act(p2, "float_js")["live2d"]
         assert info["model"] == m and info["credit"] == ("" if m == "akari" else y.LIVE2D_CREDIT)
+        f0 = y._live2d_files(m3)[0]
+        assert fakecore.act(p2, "live2d_file", {"model": m, "path": f0})["ok"]
+    total = sum(os.path.getsize(os.path.join(a, f)) for a, _, fs in os.walk(os.path.join(ROOT, "live2d")) for f in fs)
+    assert total < 8 * 1024 * 1024, total   # 플러그인 업데이트(저장소 통째로 받기)가 오래 걸리지 않게
     p3, _ = make(relay, LIVE2D="off")
     assert fakecore.act(p3, "float_js")["live2d"] is None
 
@@ -891,17 +920,16 @@ def test_live2d_bundled_libs_and_data(relay):
         assert not fakecore.act(p, "live2d_lib", {"name": bad})["ok"]
     for f in ("LICENSE.pixi.js.txt", "LICENSE.pixi-live2d-display.txt"):
         assert os.path.exists(os.path.join(ROOT, "live2d", "lib", f))
-    # 원본 데이터도 그대로 (하루 소리, 아카리 원본 텍스처, 렌은 데이터만 - 목록에는 없음)
-    assert os.listdir(os.path.join(ROOT, "live2d", "haru", "sounds"))
-    assert os.path.exists(os.path.join(ROOT, "live2d", "akari", "akari.4096", "texture_00.png"))
     assert y._live2d_json("ren", "meta.json")["hidden"] and "ren" not in [m for m, _ in y.live2d_models()]
 
 
 def test_live2d_per_user_choice(relay):
     p, mod = make(relay)
+    assert not fakecore.act(p, "live2d_set", {"model": "mao"})["ok"]          # 아직 받지 않은 모델
+    fake_install(mod.ym_bo_chat, "mao", "akari")
     ch = fakecore.act(p, "characters")["characters"]
     assert ch["mine"] == "" and ch["default"] == "hiyori" and ch["default_name"].startswith("히요리")
-    assert [x["id"] for x in ch["list"]][:2] == ["hiyori", "akari"]
+    assert [x["id"] for x in ch["list"]] == ["hiyori", "akari", "mao"]       # 받은 것만
     r = fakecore.act(p, "live2d_set", {"model": "mao"})
     assert r["ok"] and r["live2d"]["model"] == "mao" and r["characters"]["mine"] == "mao"
     assert fakecore.act(p, "float_js")["live2d"]["model"] == "mao"
@@ -914,8 +942,129 @@ def test_live2d_per_user_choice(relay):
     assert fakecore.act(p, "float_js")["live2d"] is None
     fakecore.SESSION.update(username="admin", role="admin", user_id=1)
     assert fakecore.act(p, "float_js")["live2d"]["model"] == "mao"
+    # 관리자가 받은 파일을 지우면 고른 사람도 기본값(히요리)으로
+    assert fakecore.act(p, "live2d_del", {"model": "mao"})["ok"]
+    assert fakecore.act(p, "float_js")["live2d"]["model"] == "hiyori"
     r = fakecore.act(p, "live2d_set", {"model": ""})   # 기본값으로 돌아가기
     assert r["live2d"]["model"] == "hiyori" and r["characters"]["mine"] == ""
+
+
+def test_live2d_download(relay):
+    """환경설정 '캐릭터 받기': 서버가 뒤에서 공식 zip(같은 zip 은 한 번)·GitHub 파일을 받아 데이터 폴더에 둔다"""
+    import io
+    import threading
+    import time
+    import zipfile
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    p, mod = make(relay)
+    y, g = mod.ym_bo_chat, mod.l2dget
+    files = {}   # 경로 → 바이트
+    hits = []
+
+    def add_zip(name, parts):   # parts: [(모델, zip 안 폴더)]
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("big_editor_file.cmo3", b"x" * 1000)
+            seen = set()
+            for m, base in parts:   # 니토 5종은 motion/ 을 함께 쓴다
+                for f in y._live2d_files(y._live2d_json(m, "model3.json")):
+                    if base + f not in seen:
+                        seen.add(base + f)
+                        z.writestr(base + f, ("%s:%s" % (zips_name(name), f)).encode())
+        files["/zip/" + name] = buf.getvalue()
+
+    def zips_name(name):
+        return name.split("_")[0].split(".")[0]
+
+    add_zip("nito_ja.zip", [("nito", "runtime/"), ("ni_j", "runtime/"), ("nico", "runtime/"), ("nietzsche", "runtime/"), ("nipsilon", "runtime/")])
+    add_zip("chitose_ja.zip", [("chitose", "runtime/")])
+    add_zip("broken.zip", [("chitose", "other/")])
+    for f in y._live2d_files(y._live2d_json("mark", "model3.json")):
+        files["/raw/Mark/" + f] = ("mark:" + f).encode()
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            body = files.get(self.path.replace("%20", " "))
+            self.send_response(200 if body is not None else 404)
+            self.end_headers()
+            self.wfile.write(body or b"")
+
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = "http://127.0.0.1:%d" % srv.server_port
+    real_plan = y._get_plan
+    zips = {"nito": "nito_ja.zip", "ni_j": "nito_ja.zip", "nico": "nito_ja.zip", "nietzsche": "nito_ja.zip",
+            "nipsilon": "nito_ja.zip", "chitose": "chitose_ja.zip", "kei": "broken.zip"}
+
+    def plan(m):
+        r = real_plan(m)
+        if not r:
+            return r
+        src, fs = r
+        if m in zips:
+            return {"zip": base + "/zip/" + zips[m], "dir": "runtime/"}, fs
+        if m == "mark":
+            return {"raw": base + "/raw/Mark/"}, fs
+        return {"zip": base + "/zip/none.zip", "dir": "runtime/"}, fs
+
+    old = (g.HOSTS, g.SCHEMES)
+    y._get_plan, g.HOSTS, g.SCHEMES = plan, ("127.0.0.1",), ("http",)
+    try:
+        def wait():
+            for _ in range(200):
+                if not any(j["state"] in ("wait", "get") for j in g.status().values()):
+                    return fakecore.act(p, "live2d_catalog")["models"]
+                time.sleep(0.05)
+            raise AssertionError("받기가 끝나지 않음")
+
+        cat = {m["id"]: m for m in fakecore.act(p, "live2d_catalog")["models"]}
+        assert cat["hiyori"]["ready"] and cat["hiyori"]["bundled"] and not cat["mark"]["ready"] and cat["mark"]["can_get"]
+        assert cat["chitose"]["size"] > 0 and cat["chitose"]["src"] == "live2d.com" and cat["mark"]["src"] == "GitHub"
+        # 관리자만
+        fakecore.SESSION.update(username="kim", role="user", user_id=2)
+        for a in ("live2d_catalog", "live2d_get", "live2d_del"):
+            assert not fakecore.act(p, a, {"models": ["mark"], "model": "hiyori"})["ok"]
+        fakecore.SESSION.update(username="admin", role="admin", user_id=1)
+        assert not fakecore.act(p, "live2d_get", {"models": ["../x", "nope"]})["ok"]
+        r = fakecore.act(p, "live2d_get", {"models": ["nito", "ni_j", "nico", "chitose", "mark", "kei"]})
+        assert r["ok"] and {r2["id"]: r2 for r2 in r["models"]}["nito"]["state"] in ("wait", "get", "")
+        cat = {m["id"]: m for m in wait()}
+        for m in ("nito", "ni_j", "nico", "chitose", "mark"):
+            assert cat[m]["ready"] and not cat[m]["bundled"] and cat[m]["state"] == "", m
+            for f in y._live2d_files(y._live2d_json(m, "model3.json")):
+                got = open(os.path.join(y.live2d_data(), m, *f.split("/")), "rb").read()
+                want = "%s:%s" % ("nito" if m in ("nito", "ni_j", "nico") else m, f)
+                assert got == want.encode(), (m, f)
+        assert hits.count("/zip/nito_ja.zip") == 1   # 같은 zip 은 한 번만 받는다
+        assert not os.path.exists(os.path.join(y.live2d_data(), "nito", "big_editor_file.cmo3"))
+        assert cat["kei"]["state"] == "error" and "zip 에 없는 파일" in cat["kei"]["error"] and not cat["kei"]["ready"]
+        assert not os.path.exists(os.path.join(y.live2d_data(), "kei"))
+        assert not [x for x in os.listdir(y.live2d_data()) if "." in x]   # 임시 파일·폴더가 남지 않음
+        # 받은 모델은 바로 고를 수 있다
+        assert fakecore.act(p, "live2d_set", {"model": "chitose"})["live2d"]["model"] == "chitose"
+        # 모두 받기 = 아직 없는 것 모두 (없는 zip 은 오류로)
+        r = fakecore.act(p, "live2d_get", {"models": "all"})
+        cat = {m["id"]: m for m in wait()}
+        assert cat["nipsilon"]["ready"] and cat["haru"]["state"] == "error" and "404" in cat["haru"]["error"]
+        # 지우기: 받은 것만 (기본 히요리는 못 지움)
+        assert not fakecore.act(p, "live2d_del", {"model": "hiyori"})["ok"]
+        r = fakecore.act(p, "live2d_del", {"model": "chitose"})
+        assert r["ok"] and not {m["id"]: m for m in r["models"]}["chitose"]["ready"]
+        assert fakecore.act(p, "float_js")["live2d"]["model"] == "hiyori"
+        # 받을 수 있는 곳만 (적힌 주소라도 다른 호스트·http 는 거절)
+        g.HOSTS, g.SCHEMES = old
+        for u in ("http://cubism.live2d.com/x.zip", "https://evil.example/x.zip", "file:///etc/passwd"):
+            with pytest.raises(ValueError):
+                g._check_url(u)
+        g._check_url("https://cubism.live2d.com/sample-data/bin/nito/nito_ja.zip")
+    finally:
+        y._get_plan = real_plan
+        g.HOSTS, g.SCHEMES = old
+        srv.shutdown()
 
 
 def test_char_image(relay):
@@ -947,6 +1096,7 @@ def test_char_image(relay):
     assert not fakecore.act(p, "char_image")["ok"] and fakecore.act(p, "characters")["characters"]["has_image"] is False
     fakecore.SESSION.update(username="admin", role="admin", user_id=1)
     # 모델로 갔다가 다시 그림으로
+    fake_install(y, "mao")
     assert fakecore.act(p, "live2d_set", {"model": "mao"})["characters"]["image"] is False
     assert fakecore.act(p, "live2d_set", {"model": "img"})["characters"]["image"] is True
     # 지우면 기본값으로

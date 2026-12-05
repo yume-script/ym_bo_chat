@@ -10,5 +10,10 @@
   "fit": {
     "zoom": 2.0,
     "top": 0.0
-  }
+  },
+  "source": {
+    "zip": "https://cubism.live2d.com/sample-data/bin/chitose/chitose_ja.zip",
+    "dir": "runtime/"
+  },
+  "size": 2076845
 }

@@ -38,8 +38,12 @@
   - 하츠네 미쿠·유니티짱 - 외부 라이선스 캐릭터, 즌다몬 - 샘플 약관의 분류표에 없음 (외부 프로젝트 캐릭터)
   - 렌 포스터 - 데이터만 (위 표)
   - 히요리·마크 영상용 버전, 파라미터 컨트롤러용 샘플 - 런타임 데이터(moc3)가 없는 편집·영상용 자료
-- 모델 폴더에는 **원본 파일이 모두** 들어 있다 (음성·cdi3·userdata3·VTube Studio 설정·아이콘, 아카리 원본 4096 텍스처 `akari.4096/`).
-  화면은 그중 `model3.json`에 적힌 파일만 받는다 (소리 빼고, 아카리는 2048로 줄인 `texture.png`).
+- **플러그인에 든 모델은 히요리(`hiyori/`)뿐** (기본값). 나머지 폴더에는 `meta.json`·`model3.json`만 있고, 관리자가 환경설정
+  '🎭 캐릭터 받기'에서 받으면 서버가 `meta.json`의 `source`에서 받아 데이터 폴더(`plugins/data/ym_bo_chat/live2d/<모델>/`)에 둔다 (`l2dget.py`).
+  - `source: {"zip": 공식 샘플 zip, "dir": zip 안 runtime 폴더}` - zip 을 통째로 받아 `model3.json`에 적힌 파일만 꺼낸다 (편집용 cmo3·PSD·소리는 두지 않음)
+  - `source: {"raw": GitHub raw 주소 (커밋 고정)}` - 파일을 하나씩 받는다 (CubismWebSamples 모델, 아카리 - 원본 4096 텍스처)
+  - 받는 곳은 `cubism.live2d.com`, `raw.githubusercontent.com` (https)만. `size`는 받을 파일 크기 합 (화면 표시용)
+  - 히지키는 공식 zip(`tororo_hijiki_ja.zip`)의 `hijiki/runtime` 판 (위 표의 VTube Studio 판 대신)
 - 이 플러그인이 쓰는 것: `model3.json` (쓰는 파일만) + `meta.json` (이름, 도우미가 답할 때 `joy`·불렸을 때 `shock` 모션 무리/표정, 크기 맞춤 `fit`, `credit`, `hidden`)
 - `lib/`: 그리는 라이브러리 내장 (CDN 없이 동작, 못 받으면 CDN으로)
   - `live2dcubismcore.min.js` - Live2D Cubism Core, **Live2D Proprietary Software License**의 "Redistributable Code"

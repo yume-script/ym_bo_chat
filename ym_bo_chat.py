@@ -12,13 +12,14 @@ import json
 import logging
 import os
 import re
+import shutil
 import threading
 
 from flask import request, session
 
 from plugins.metadata.base import BaseMetadataProvider
 
-from . import bochat, bookcard, linkprev, localroom
+from . import bochat, bookcard, l2dget, linkprev, localroom
 
 log = logging.getLogger(__name__)
 HUB = None
@@ -61,8 +62,29 @@ def _live2d_json(model, name):
         return None
 
 
-def live2d_models():
-    """live2d/<모델>/ 에 meta.json·model3.json이 있는 것 → [(id, 이름)] (이름 순서는 아래 ORDER 먼저)"""
+def live2d_data():
+    """받은 모델이 들어가는 곳 (데이터 폴더라 플러그인을 업데이트해도 남는다)"""
+    return os.path.join(bochat.data_dir(), "live2d")
+
+
+def _model_dir(model):
+    """모델 파일이 있는 폴더: 플러그인에 든 것(히요리)이면 live2d/<모델>, 받은 것이면 데이터 폴더. 다 없으면 None"""
+    files = _live2d_files(_live2d_json(model, "model3.json"))
+    if not files:
+        return None
+    for d in (os.path.join(LIVE2D_DIR, model), os.path.join(live2d_data(), model)):
+        if all(os.path.isfile(os.path.join(d, f)) for f in files):
+            return d
+    return None
+
+
+def live2d_ready(model):
+    return bool(_ID_RE.match(str(model or ""))) and _model_dir(model) is not None
+
+
+def live2d_models(ready=False):
+    """live2d/<모델>/ 에 meta.json·model3.json이 있는 것 → [(id, 이름)] (이름 순서는 아래 ORDER 먼저).
+    ready=True 면 파일까지 있는 것 (플러그인에 든 기본 모델 + 관리자가 받은 것)만"""
     out = []
     try:
         names = sorted(os.listdir(LIVE2D_DIR))
@@ -71,7 +93,8 @@ def live2d_models():
     for m in names:
         meta = _live2d_json(m, "meta.json") if _ID_RE.match(m) else None
         if meta and not meta.get("hidden") and os.path.exists(os.path.join(LIVE2D_DIR, m, "model3.json")):
-            out.append((m, str(meta.get("name") or m)))
+            if not ready or live2d_ready(m):
+                out.append((m, str(meta.get("name") or m)))
     order = ["hiyori", "akari", "haru", "mao", "rice", "mark", "hijiki", "wanko",
              "haru_greeter", "miara", "shizuku", "izumi", "epsilon", "chitose", "hibiki", "kei",
              "koharu", "haruto", "tororo", "nito", "ni_j", "nico", "nietzsche", "nipsilon", "gantzert", "simple"]
@@ -98,7 +121,7 @@ def set_live2d_pref(user, model):
     model = str(model or "")
     if model == IMG and not char_image_path(user):
         raise ValueError("먼저 그림을 올려 주세요.")
-    if model not in ("", "off", IMG) and model not in [m for m, _ in live2d_models()]:
+    if model not in ("", "off", IMG) and model not in [m for m, _ in live2d_models(ready=True)]:
         raise ValueError("없는 캐릭터입니다.")
     with _PREF_LOCK:
         d = bochat._load(PREF_FILE, {})
@@ -113,9 +136,15 @@ def set_live2d_pref(user, model):
 def live2d_choice(cfg, user):
     """이 사람이 볼 캐릭터: 고른 것이 있으면 그것, 없으면 관리자 기본값"""
     mine = live2d_pref(user)
-    if mine == "off" or (mine and mine in [m for m, _ in live2d_models()]) or (mine == IMG and char_image_path(user)):
+    if mine == "off" or (mine and mine not in ("off", IMG) and live2d_ready(mine)) or (mine == IMG and char_image_path(user)):
         return mine
-    return cfg.text("LIVE2D")
+    default = cfg.text("LIVE2D")
+    if default in ("off", "") or live2d_ready(default):
+        return default
+    return DEFAULT_MODEL if live2d_ready(DEFAULT_MODEL) else "off"   # 아직 받지 않은 모델이면 기본 히요리
+
+
+DEFAULT_MODEL = "hiyori"   # 플러그인에 들어 있는 유일한 모델
 
 
 # 그림 캐릭터: 사람마다 올린 그림 한 장 (PNG·JPEG·GIF·WebP) → 📚 창에서 통통 움직인다
@@ -202,10 +231,12 @@ def live2d_info(cfg, user=""):
     meta, m3 = _live2d_json(model, "meta.json"), _live2d_json(model, "model3.json")
     if not meta or not m3:
         return None
-    files, sig = _live2d_files(m3), []
+    files, sig, d = _live2d_files(m3), [], _model_dir(model)
+    if not d:
+        return None
     for f in files:
         try:
-            sig.append("%s:%d" % (f, os.stat(os.path.join(LIVE2D_DIR, model, f)).st_size))
+            sig.append("%s:%d" % (f, os.stat(os.path.join(d, f)).st_size))
         except OSError:
             return None
     ver = hashlib.md5(("%s|%s|%s" % (_version(), model, ",".join(sig))).encode("utf-8")).hexdigest()[:12]
@@ -233,10 +264,59 @@ LIVE2D_CREDIT = "This content uses sample data owned and copyrighted by Live2D I
 def live2d_file(model, path):
     model = str(model or "")
     m3 = _live2d_json(model, "model3.json") if _ID_RE.match(model) else None
-    if not m3 or path not in _live2d_files(m3):
+    d = _model_dir(model) if m3 and path in _live2d_files(m3) else None
+    if not d:
         return {"ok": False, "error": "없는 파일입니다."}
-    with open(os.path.join(LIVE2D_DIR, model, path), "rb") as f:
+    with open(os.path.join(d, path), "rb") as f:
         return {"ok": True, "b64": base64.b64encode(f.read()).decode("ascii")}
+
+
+def _get_plan(model):
+    """l2dget 이 받을 것: (meta.json source, model3.json 에 적힌 파일들) | None"""
+    ok = _ID_RE.match(str(model or ""))
+    meta, m3 = (_live2d_json(model, "meta.json"), _live2d_json(model, "model3.json")) if ok else (None, None)
+    src = (meta or {}).get("source")
+    if not isinstance(src, dict) or not m3 or not (src.get("raw") or (src.get("zip") and isinstance(src.get("dir"), str))):
+        return None
+    return src, _live2d_files(m3)
+
+
+def live2d_catalog():
+    """환경설정 '캐릭터 받기' 표: 모델마다 이름·크기·받았는지·받는 중"""
+    jobs = l2dget.status()
+    out = []
+    for m, name in live2d_models():
+        meta = _live2d_json(m, "meta.json") or {}
+        d = _model_dir(m)
+        j = jobs.get(m) or {}
+        out.append({"id": m, "name": name, "size": int(meta.get("size") or 0),
+                    "ready": bool(d), "bundled": bool(d) and os.path.dirname(d) == LIVE2D_DIR,
+                    "can_get": _get_plan(m) is not None, "state": j.get("state", ""), "error": j.get("error", ""),
+                    "done": int(j.get("done") or 0), "src": "live2d.com" if "zip" in (meta.get("source") or {}) else "GitHub"})
+    return out
+
+
+def live2d_get(models):
+    """관리자: 모델 받기 (뒤에서). models = [모델...] 또는 "all" (아직 받지 않은 것 모두)"""
+    names = [m for m, _ in live2d_models()]
+    if models == "all":
+        want = [m for m in names if not live2d_ready(m) and _get_plan(m)]
+    else:
+        want = [m for m in (models if isinstance(models, list) else [models]) if m in names and _get_plan(m)]
+    if not want:
+        raise ValueError("받을 캐릭터가 없습니다.")
+    return l2dget.request(want, _get_plan, live2d_data())
+
+
+def live2d_del(model):
+    """관리자: 받은 모델 지우기 (플러그인에 든 기본 모델은 못 지운다)"""
+    model = str(model or "")
+    if not _ID_RE.match(model) or model not in [m for m, _ in live2d_models()]:
+        raise ValueError("없는 캐릭터입니다.")
+    d = os.path.join(live2d_data(), model)
+    if not os.path.isdir(d):
+        raise ValueError("받은 파일이 없습니다 (플러그인에 든 기본 모델은 지울 수 없습니다).")
+    shutil.rmtree(d)
 
 
 class YmBoChatMetadataProvider(BaseMetadataProvider):
@@ -277,7 +357,7 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
          "description": "오른쪽 아래 📚 단추로 어느 메뉴에서든 🏠 방(독서도우미)·전체 방에서 바로 대화합니다. 채팅 탭을 볼 때는 숨습니다."},
         {"key": "LIVE2D", "label": "📚 도우미 캐릭터 (Live2D)", "type": "select", "default": "hiyori",
          "options": [{"value": m, "label": n} for m, n in live2d_models()] + [{"value": "off", "label": "끄기 (📚 단추만)"}],
-         "description": "떠 있는 창의 📚 단추 대신 움직이는 캐릭터를 띄웁니다. 그리는 라이브러리는 Live2D 공식·jsDelivr에서 받습니다. "
+         "description": "떠 있는 창의 📚 단추 대신 움직이는 캐릭터를 띄웁니다. 히요리 말고는 아래 '캐릭터 받기'에서 받아야 나옵니다 (받기 전에는 히요리). "
                         "아카리 말고는 Live2D Inc. 샘플 (Live2D 무상 제공 머티리얼 사용 허락 계약 · 샘플 데이터 이용 약관) - 플러그인 live2d/README.md"},
         {"key": "WRITE_ROLE", "label": "글 쓰기", "type": "select", "default": "all",
          "options": [{"value": "all", "label": "로그인한 모두"}, {"value": "admin", "label": "관리자만 (나머지는 읽기만)"}]},
@@ -393,10 +473,10 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
 
     def _characters(self, cfg, user):
         """캐릭터 고르기 목록: 기본값(관리자) + 모델들 + 끄기, 지금 고른 것"""
-        names = dict(live2d_models())
-        default = cfg.text("LIVE2D")
+        names = dict(live2d_models(ready=True))
+        default = live2d_choice(cfg, "")   # 받지 않은 모델이면 실제로 보이는 히요리
         return {"mine": live2d_pref(user), "default": default, "default_name": names.get(default, "끄기"),
-                "list": [{"id": m, "name": n} for m, n in live2d_models()],
+                "list": [{"id": m, "name": n} for m, n in live2d_models(ready=True)],
                 "has_image": bool(char_image_path(user)), "image": live2d_choice(cfg, user) == IMG}
 
     def _home(self, hub, cfg, user):
@@ -478,6 +558,17 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         if action_id == "char_image":   # 내 그림 (그림 캐릭터일 때 창이 받아 띄움)
             img = char_image(user)
             return {"ok": bool(img), **(img or {"error": "그림이 없습니다."})}
+        if action_id in ("live2d_catalog", "live2d_get", "live2d_del"):   # 환경설정 '캐릭터 받기' (관리자)
+            if not admin:
+                return {"ok": False, "error": "관리자만 캐릭터를 받을 수 있습니다."}
+            try:
+                if action_id == "live2d_get":
+                    live2d_get(ctx.get("models"))
+                elif action_id == "live2d_del":
+                    live2d_del(ctx.get("model"))
+            except (ValueError, OSError) as e:
+                return {"ok": False, "error": str(e)}
+            return {"ok": True, "models": live2d_catalog()}
         if action_id == "live2d_lib":   # 그리는 라이브러리 (Cubism Core·pixi.js·pixi-live2d-display)
             return live2d_lib(ctx.get("name"))
         if action_id == "live2d_file":   # 📚 도우미 캐릭터 파일 (model.json에 적힌 것만)

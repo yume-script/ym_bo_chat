@@ -10,5 +10,9 @@
   "fit": {
     "zoom": 2.0,
     "top": 0.0
-  }
+  },
+  "source": {
+    "raw": "https://raw.githubusercontent.com/Live2D/CubismWebSamples/ed1e0b714826d92469b9e51cacc3346f4e393f03/Samples/Resources/Haru/"
+  },
+  "size": 3232620
 }

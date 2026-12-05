@@ -9,5 +9,10 @@
   },
   "fit": {
     "zoom": 1.0
-  }
+  },
+  "source": {
+    "zip": "https://cubism.live2d.com/sample-data/bin/tororo_hijiki/tororo_hijiki_ja.zip",
+    "dir": "tororo/runtime/"
+  },
+  "size": 1349041
 }

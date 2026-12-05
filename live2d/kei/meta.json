@@ -9,5 +9,10 @@
   },
   "fit": {
     "zoom": 1.0
-  }
+  },
+  "source": {
+    "zip": "https://cubism.live2d.com/sample-data/bin/kei/kei_ko.zip",
+    "dir": "kei_basic_free/runtime/"
+  },
+  "size": 1233956
 }
