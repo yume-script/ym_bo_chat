@@ -2,7 +2,7 @@
 """[🏠 개인서버] 방: 이 BookOasis 서버 사람들만 쓰는 방 (릴레이를 거치지 않고 이 서버 데이터 폴더에 저장)
 
 - 같은 도메인으로 들어온 사람끼리 대화. 릴레이 하루 쓰기 수를 쓰지 않고, 릴레이가 안 되어도 된다.
-- '@독서도우미'(또는 '@도우미')라고 부르면 LiteLLM(OpenAI 호환 /chat/completions)에 최근 대화를 보내
+- '@독서도우미'(또는 '@도우미')라고 부르면 고른 AI(LiteLLM·ChatGPT·Claude·Gemini)에 최근 대화를 보내
   독서도우미의 답을 이 방에 올린다 (모두가 함께 본다). 한 번에 하나씩 차례로 답한다.
 """
 import json
@@ -13,6 +13,7 @@ import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 log = logging.getLogger("ym_bo_chat")
@@ -266,10 +267,35 @@ def bot_name(cfg):
     return str(cfg.get("BOT_NAME") or "").strip()[:20] or DEFAULT_BOT
 
 
+# 연결 방식: LLM_PROVIDER → (이름, 기본 주소, 기본 모델, 키 꼭 필요)
+PROVIDERS = {
+    "litellm": ("LiteLLM", "", "", False),                                               # OpenAI 호환 서버 (주소·모델 필수)
+    "openai": ("ChatGPT (OpenAI)", "https://api.openai.com/v1", "", True),
+    "anthropic": ("Claude (Anthropic)", "https://api.anthropic.com/v1", "claude-opus-5-5", True),
+    "gemini": ("Gemini (Google)", "https://generativelanguage.googleapis.com/v1beta", "", True),
+}
+ANTHROPIC_VERSION = "2026-10-21"
+MAX_OUT = 16000          # 답 길이는 성격 지시(600자 안쪽)로 정한다. 생각(thinking)에도 토큰이 들어 넉넉히
+
+
+def provider(cfg):
+    p = str(cfg.get("LLM_PROVIDER") or "litellm").strip().lower()
+    return p if p in PROVIDERS else "litellm"
+
+
+def llm_conf(cfg):
+    """(방식, 주소, 모델, 키) - 비운 주소·모델은 방식의 기본값"""
+    p = provider(cfg)
+    _, base, model, _ = PROVIDERS[p]
+    return (p, str(cfg.get("LLM_BASE_URL") or "").strip().rstrip("/") or base,
+            str(cfg.get("LLM_MODEL") or "").strip() or model, str(cfg.get("LLM_API_KEY") or "").strip())
+
+
 def bot_ready(cfg):
-    """도우미를 부를 수 있나 (켜져 있고 LiteLLM 주소·모델이 있으면)"""
+    """도우미를 부를 수 있나 (켜져 있고, 고른 방식에 주소·모델·키가 갖춰졌으면)"""
     on = str(cfg.get("BOT_ENABLED", "1")).strip().lower() not in ("0", "false", "off", "no", "")
-    return on and bool(str(cfg.get("LLM_BASE_URL") or "").strip()) and bool(str(cfg.get("LLM_MODEL") or "").strip())
+    p, base, model, key = llm_conf(cfg)
+    return on and bool(base) and bool(model) and (bool(key) or not PROVIDERS[p][3])
 
 
 def called(cfg, text):
@@ -278,27 +304,116 @@ def called(cfg, text):
     return ("@" + bot_name(cfg)) in low or "@도우미" in low
 
 
-def call_llm(cfg, messages):
-    """LiteLLM 등 OpenAI 호환 서버의 /chat/completions"""
-    base = str(cfg.get("LLM_BASE_URL") or "").strip().rstrip("/")
-    if not re.match(r"^https?://", base):
-        raise ValueError("LiteLLM 주소가 올바르지 않습니다")
-    url = base if base.endswith("/chat/completions") else base + "/chat/completions"
-    body = {"model": str(cfg.get("LLM_MODEL") or "").strip(), "messages": messages, "max_tokens": 800, "temperature": 0.7}
-    headers = {"Content-Type": "application/json", "User-Agent": "BookOasis-ym_bo_chat"}
-    key = str(cfg.get("LLM_API_KEY") or "").strip()
-    if key:
-        headers["Authorization"] = "Bearer " + key
+def _post(who, url, body, headers):
+    if not re.match(r"^https?://", url):
+        raise ValueError("%s 주소가 올바르지 않습니다" % who)
+    headers = dict(headers, **{"Content-Type": "application/json", "User-Agent": "BookOasis-ym_bo_chat"})
     req = urllib.request.Request(url, data=json.dumps(body, ensure_ascii=False).encode("utf-8"), headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=LLM_TIMEOUT) as r:
-            d = json.loads(r.read(4 * 1024 * 1024).decode("utf-8", "replace"))
+            return json.loads(r.read(4 * 1024 * 1024).decode("utf-8", "replace"))
     except urllib.error.HTTPError as e:
         detail = e.read(2000).decode("utf-8", "replace")
-        raise RuntimeError("LiteLLM 오류 %d %s" % (e.code, detail[:200]))
+        raise RuntimeError("%s 오류 %d %s" % (who, e.code, detail[:200]))
     except (OSError, ValueError) as e:
-        raise RuntimeError("LiteLLM에 연결하지 못했습니다 (%s)" % str(e)[:120])
+        raise RuntimeError("%s에 연결하지 못했습니다 (%s)" % (who, str(e)[:120]))
+
+
+def _split(messages):
+    """[system, user/assistant...] → (system 글, 대화). 대화는 user로 시작·끝나게 (앞뒤의 도우미 글은 뺀다)"""
+    system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+    conv = [m for m in messages if m["role"] in ("user", "assistant")]
+    while conv and conv[0]["role"] != "user":
+        conv.pop(0)
+    while conv and conv[-1]["role"] != "user":
+        conv.pop()
+    return system, conv
+
+
+def _merge(conv):
+    """같은 쪽이 이어진 글은 하나로 (Gemini는 user·model이 번갈아야 한다)"""
+    out = []
+    for m in conv:
+        if out and out[-1]["role"] == m["role"]:
+            out[-1] = {"role": m["role"], "content": out[-1]["content"] + "\n" + m["content"]}
+        else:
+            out.append(dict(m))
+    return out
+
+
+# Claude: 생각(thinking)이 늘 켜진 모델 - 노력(effort)을 낮게, 거절되면 다른 모델로 이어 받기(fallbacks)
+_CLAUDE_EFFORT = re.compile(r"^claude-(opus-5|sonnet-5|haiku-5|fable-5|mythos-5|opus-4-[678])")
+_CLAUDE_FALLBACK = ("claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5")
+
+
+def _call_openai(who, base, model, key, messages, compat):
+    url = base if base.endswith("/chat/completions") else base + "/chat/completions"
+    if compat:   # LiteLLM: 예전 그대로 (OpenAI 호환 서버마다 받는 값이 달라 흔한 것만)
+        body = {"model": model, "messages": messages, "max_tokens": 800, "temperature": 0.7}
+    else:        # OpenAI 공식: 새 모델은 max_tokens·temperature 대신 max_completion_tokens
+        body = {"model": model, "messages": messages, "max_completion_tokens": MAX_OUT}
+    d = _post(who, url, body, {"Authorization": "Bearer " + key} if key else {})
     try:
         return d["choices"][0]["message"]["content"] or ""
     except (KeyError, IndexError, TypeError):
-        raise RuntimeError("LiteLLM 응답을 읽지 못했습니다")
+        raise RuntimeError("%s 응답을 읽지 못했습니다" % who)
+
+
+def _call_anthropic(who, base, model, key, messages):
+    system, conv = _split(messages)
+    if not conv:
+        raise RuntimeError("보낼 대화가 없습니다")
+    body = {"model": model, "max_tokens": MAX_OUT, "messages": conv}
+    if system:
+        body["system"] = system
+    headers = {"x-api-key": key, "anthropic-version": ANTHROPIC_VERSION}
+    if _CLAUDE_EFFORT.match(model):
+        body["output_config"] = {"effort": "low"}   # 채팅 답: 낮은 노력이면 충분하고 빠르다
+    if model in _CLAUDE_FALLBACK:
+        body["fallbacks"] = "default"
+        headers["anthropic-beta"] = "server-side-fallback-2026-07-01"
+    url = base if base.endswith("/messages") else base + "/messages"
+    d = _post(who, url, body, headers)
+    if not isinstance(d, dict) or not isinstance(d.get("content"), list):
+        raise RuntimeError("%s 응답을 읽지 못했습니다" % who)
+    if d.get("stop_reason") == "refusal":
+        raise RuntimeError("이 요청에는 답할 수 없다고 합니다")
+    return "".join(b.get("text") or "" for b in d["content"] if isinstance(b, dict) and b.get("type") == "text").strip()
+
+
+def _call_gemini(who, base, model, key, messages):
+    system, conv = _split(messages)
+    if not conv:
+        raise RuntimeError("보낼 대화가 없습니다")
+    body = {"contents": [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]}
+                         for m in _merge(conv)],
+            "generationConfig": {"maxOutputTokens": MAX_OUT}}
+    if system:
+        body["systemInstruction"] = {"parts": [{"text": system}]}
+    name = model if model.startswith("models/") else "models/" + model
+    d = _post(who, "%s/%s:generateContent" % (base, urllib.parse.quote(name, safe="/.-_")), body, {"x-goog-api-key": key})
+    try:
+        cand = d["candidates"][0]
+    except (KeyError, IndexError, TypeError):
+        reason = ((d or {}).get("promptFeedback") or {}).get("blockReason") if isinstance(d, dict) else ""
+        raise RuntimeError("이 요청에는 답할 수 없다고 합니다 (%s)" % reason if reason else "%s 응답을 읽지 못했습니다" % who)
+    parts = ((cand.get("content") or {}).get("parts") or [])
+    text = "".join(p.get("text") or "" for p in parts if isinstance(p, dict) and not p.get("thought")).strip()
+    if not text and cand.get("finishReason") not in (None, "STOP", "MAX_TOKENS"):
+        raise RuntimeError("이 요청에는 답할 수 없다고 합니다 (%s)" % cand.get("finishReason"))
+    return text
+
+
+def call_llm(cfg, messages):
+    """고른 방식으로 부른다: LiteLLM·ChatGPT(OpenAI 호환 /chat/completions), Claude(/messages), Gemini(:generateContent)"""
+    p, base, model, key = llm_conf(cfg)
+    who = PROVIDERS[p][0]
+    if not model:
+        raise ValueError("%s 모델 이름을 넣어 주세요" % who)
+    if PROVIDERS[p][3] and not key:
+        raise ValueError("%s API 키를 넣어 주세요" % who)
+    if p == "anthropic":
+        return _call_anthropic(who, base, model, key, messages)
+    if p == "gemini":
+        return _call_gemini(who, base, model, key, messages)
+    return _call_openai(who, base, model, key, messages, compat=(p == "litellm"))

@@ -53,6 +53,7 @@ DEFAULTS = {
     "LINK_PREVIEW": "1",
     "FLOAT": "1",
     "LIVE2D": "hiyori",
+    "LLM_PROVIDER": "litellm",
     "LOCAL_ROOM_NAME": "",
 }
 KEEP = 1000             # 방마다 기억하는 글 수 (이전 글 보기용, 이 서버가 본 글만)
