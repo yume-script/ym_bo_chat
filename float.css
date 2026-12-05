@@ -76,3 +76,13 @@
 @keyframes ybfbob { 0%, 100% { transform: rotate(var(--tilt, 0deg)) translateY(0) scale(1, 1); } 50% { transform: rotate(var(--tilt, 0deg)) translateY(-4px) scale(0.99, 1.02); } }
 @keyframes ybfjump { 0% { transform: translateY(0) scale(1.06, 0.92); } 40% { transform: translateY(-26px) scale(0.96, 1.05); } 70% { transform: translateY(0) scale(1.05, 0.94); } 100% { transform: none; } }
 @keyframes ybfshake { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-7deg); } 75% { transform: rotate(7deg); } }
+/* 끌어서 옮기기: 위쪽이면 창을 아래로, 왼쪽이면 창·말풍선을 오른쪽으로 */
+.ybf-fab, .ybf-avatar { touch-action: none; }
+:host(.drag) .ybf-fab, :host(.drag) .ybf-avatar { cursor: grabbing; }
+:host(.drag) .ybf-img { animation-play-state: paused; }
+:host(.top) { flex-direction: column-reverse; }
+:host(.left) { align-items: flex-start; }
+:host(.left) .ybf-avatar { margin: -10px 0 -18px -12px; }
+:host(.top) .ybf-avatar { margin-top: -18px; margin-bottom: -10px; }
+:host(.left) .ybf-say { right: auto; left: 130px; border-radius: 12px 12px 12px 2px; }
+:host(.top) .ybf-say { top: auto; bottom: 24px; }

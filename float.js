@@ -127,7 +127,7 @@
   });
   document.addEventListener('visibilitychange', function () { if (!document.hidden && opened()) poll(); });
   shadow.querySelector('.ybf-close').addEventListener('click', function () { close(); });
-  fab.addEventListener('click', function () { if (card.hidden) open(); else close(); });
+  fab.addEventListener('click', function () { if (dragged()) return; if (card.hidden) open(); else close(); });
   var started = false;
   function open() {
     card.hidden = false; fab.classList.add('on');
@@ -135,7 +135,7 @@
     setTimeout(function () { listEl.scrollTop = listEl.scrollHeight; input.focus(); }, 0);
   }
   function close() { card.hidden = true; fab.classList.remove('on'); clearTimeout(timer); }
-  avatar.addEventListener('click', function () { if (card.hidden) { open(); if (L2D) L2D.act('joy'); } else close(); });
+  avatar.addEventListener('click', function () { if (dragged()) return; if (card.hidden) { open(); if (L2D) L2D.act('joy'); } else close(); });
   function homeVisible() {   // BO 채팅 홈 위젯이 보이면 홈 화면이다 (채팅 탭이 DOM에 남아 있어도 안 보는 중)
     var w = window.__ybcHomeCard;
     if (!w || !w.isConnected) return false;
@@ -153,6 +153,7 @@
   // 다른 플러그인의 오른쪽 아래 마스코트(3D 서재 독서도우미 등)와 겹치지 않게 그 왼쪽으로 비킨다
   var OTHERS = ['#ym_reading-mate-mascot'];
   function dodge() {
+    if (POS) return place();   // 사람이 옮겨 둔 자리가 먼저
     var right = 18;
     OTHERS.forEach(function (sel) {
       var o = document.querySelector(sel);
@@ -163,6 +164,77 @@
     var v = Math.min(right, Math.max(18, innerWidth - 200)) + 'px';
     if (host.style.right !== v) host.style.right = v;
   }
+
+  // 끌어서 옮기기: 📚 단추·캐릭터를 끌면 그 자리에 (브라우저에 기억). 화면 위·왼쪽이면 창과 말풍선은 반대쪽으로 펼친다
+  var POS_KEY = 'ybc-float-pos', POS = null, drag = null, justDragged = 0;
+  try { POS = JSON.parse(localStorage.getItem(POS_KEY) || 'null'); } catch (e) { POS = null; }
+  if (!(POS && isFinite(POS.x) && isFinite(POS.y))) POS = null;
+  function handle() { return avatar.hidden ? fab : avatar; }
+  function dragged() { return Date.now() - justDragged < 400; }
+  function place() {   // POS(손잡이 왼쪽 위, px)에 손잡이가 오게 host를 붙인다 - 가까운 모서리 기준
+    if (!POS || host.style.display === 'none') return;
+    var h = handle(), r = h.getBoundingClientRect();
+    if (!r.width) return;
+    var x = Math.max(0, Math.min(POS.x, innerWidth - r.width)), y = Math.max(0, Math.min(POS.y, innerHeight - r.height));
+    var left = x + r.width / 2 < innerWidth / 2, top = y + r.height / 2 < innerHeight / 2;
+    host.classList.toggle('left', left); host.classList.toggle('top', top);
+    for (var i = 0; i < 2; i++) {   // 여백(margin) 때문에 한 번 재어 보고 맞춘다
+      r = h.getBoundingClientRect();
+      var hs = host.getBoundingClientRect();
+      if (left) { host.style.left = (hs.left + x - r.left) + 'px'; host.style.right = ''; }
+      else { host.style.right = (innerWidth - hs.right + (r.right - (x + r.width))) + 'px'; host.style.left = ''; }
+      if (top) { host.style.top = (hs.top + y - r.top) + 'px'; host.style.bottom = ''; }
+      else { host.style.bottom = (innerHeight - hs.bottom + (r.bottom - (y + r.height))) + 'px'; host.style.top = ''; }
+    }
+  }
+  function unplace() {   // 처음 자리 (오른쪽 아래)
+    POS = null;
+    try { localStorage.removeItem(POS_KEY); } catch (e) { /* 무시 */ }
+    host.classList.remove('left', 'top');
+    host.style.left = host.style.top = ''; host.style.right = '18px'; host.style.bottom = '18px';
+    dodge(); drawPosBtn();
+  }
+  function onDown(e) {
+    if (e.button !== 0) return;
+    var r = handle().getBoundingClientRect();
+    drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, x: r.left, y: r.top, on: false, el: e.currentTarget };
+  }
+  function onMove(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    var dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+    if (!drag.on) {
+      if (Math.abs(dx) + Math.abs(dy) < 6) return;   // 조금 움직인 것은 누르기
+      drag.on = true; host.classList.add('drag'); sayEl.hidden = true;
+      try { drag.el.setPointerCapture(drag.id); } catch (er) { /* 무시 */ }
+    }
+    POS = { x: Math.round(drag.x + dx), y: Math.round(drag.y + dy) };
+    place();
+    e.preventDefault();
+  }
+  function onUp(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (drag.on) {
+      justDragged = Date.now(); host.classList.remove('drag');
+      var r = handle().getBoundingClientRect();
+      POS = { x: Math.round(r.left), y: Math.round(r.top) };
+      try { localStorage.setItem(POS_KEY, JSON.stringify(POS)); } catch (er) { /* 무시 */ }
+      drawPosBtn();
+    }
+    drag = null;
+  }
+  [fab, avatar].forEach(function (h) {
+    h.addEventListener('pointerdown', onDown);
+    h.addEventListener('dragstart', function (e) { e.preventDefault(); });
+  });
+  // 빨리 끌면 첫 움직임이 손잡이 밖에서 나므로 화면 전체에서 받는다
+  window.addEventListener('pointermove', onMove, true);
+  window.addEventListener('pointerup', onUp, true);
+  window.addEventListener('pointercancel', onUp, true);
+  var posBtn = shadow.querySelector('.ybf-pick-pos');
+  function drawPosBtn() { posBtn.hidden = !POS; }
+  posBtn.addEventListener('click', unplace);
+  drawPosBtn();
+
   dodge();
   window.addEventListener('resize', dodge);
   setInterval(function () {
@@ -324,7 +396,7 @@
             },
             pause: function (on) { if (on) app.stop(); else app.start(); }
           };
-          avatar.hidden = false; fab.hidden = true;
+          avatar.hidden = false; fab.hidden = true; place();
           avatar.title = '📚 ' + (meta.name || '') + ' · 독서도우미' + (info.credit ? '\n' + info.credit : '');
           creditEl.textContent = info.credit || ''; creditEl.hidden = !info.credit;
           avatar.appendChild(fabBadge);
@@ -365,7 +437,7 @@
         pause: function (on) { img.style.animationPlayState = on ? 'paused' : ''; },
         destroy: function () { img.replaceWith(el('canvas', 'ybf-l2d')); }
       };
-      avatar.hidden = false; fab.hidden = true; avatar.title = '📚 내 그림 · 독서도우미';
+      avatar.hidden = false; fab.hidden = true; place(); avatar.title = '📚 내 그림 · 독서도우미';
       avatar.appendChild(fabBadge); host.classList.add('l2d');
       return true;
     }).catch(function (e) {
@@ -388,7 +460,7 @@
       Object.keys(L2D.urls || {}).forEach(function (k) { URL.revokeObjectURL(L2D.urls[k]); });
       L2D = null;
     }
-    avatar.hidden = true; fab.hidden = false; fab.appendChild(fabBadge);
+    avatar.hidden = true; fab.hidden = false; fab.appendChild(fabBadge); place();
     host.classList.remove('l2d'); creditEl.hidden = true; sayEl.hidden = true;
   }
   function useLive2D(info) {
