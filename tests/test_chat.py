@@ -774,6 +774,7 @@ def test_home_widget_files():
     assert "ybf-fab" in fh and "ybw-input" in fh and "ybw-bot" in fh
     assert "'send'" in fl and "'list'" in fl and "__ybcFloat" in fl and "shadowRoot" not in fl
     assert "#ym_reading-mate-mascot" in fl and "z-index:1000000" in fl   # 3D 서재 도우미 마스코트(z 999999)에 가리지 않게
+    assert "ybc-float-pos" in fl and "setPointerCapture" in fl and "ybf-pick-pos" in fh   # 끌어서 옮기기 (자리 기억, 처음 자리로)
 
 
 def test_stale_fetch_keeps_newer_messages(relay):
