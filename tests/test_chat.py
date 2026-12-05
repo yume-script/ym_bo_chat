@@ -775,6 +775,7 @@ def test_home_widget_files():
     assert "'send'" in fl and "'list'" in fl and "__ybcFloat" in fl and "shadowRoot" not in fl
     assert "#ym_reading-mate-mascot" in fl and "z-index:1000000" in fl   # 3D 서재 도우미 마스코트(z 999999)에 가리지 않게
     assert "ybc-float-pos" in fl and "setPointerCapture" in fl and "ybf-pick-pos" in fh   # 끌어서 옮기기 (자리 기억, 처음 자리로)
+    assert "max-width: 600px" in fl and "function phone()" in fl and "isPhone()" in js   # 폰 크기 화면에서는 안 나옴 (홈 위젯 단추는 채팅 탭으로)
 
 
 def test_stale_fetch_keeps_newer_messages(relay):
