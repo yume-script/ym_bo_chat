@@ -10,5 +10,10 @@
   "fit": {
     "zoom": 2.0,
     "top": 0.0
-  }
+  },
+  "source": {
+    "zip": "https://cubism.live2d.com/sample-data/bin/epsilon/epsilon_ja.zip",
+    "dir": "epsilon_pro/runtime/"
+  },
+  "size": 2751148
 }

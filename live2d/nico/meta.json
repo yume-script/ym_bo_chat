@@ -9,5 +9,10 @@
   },
   "fit": {
     "zoom": 1.2
-  }
+  },
+  "source": {
+    "zip": "https://cubism.live2d.com/sample-data/bin/nito/nito_ja.zip",
+    "dir": "runtime/"
+  },
+  "size": 2608235
 }

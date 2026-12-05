@@ -10,5 +10,10 @@
   "fit": {
     "zoom": 1.6,
     "top": 0.0
-  }
+  },
+  "source": {
+    "zip": "https://cubism.live2d.com/sample-data/bin/shizuku/shizuku_ja.zip",
+    "dir": "runtime/"
+  },
+  "size": 5246746
 }

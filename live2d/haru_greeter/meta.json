@@ -10,5 +10,10 @@
   "fit": {
     "zoom": 2.6,
     "top": 0.02
-  }
+  },
+  "source": {
+    "zip": "https://cubism.live2d.com/sample-data/bin/haru_greeter/haru_greeter_ja.zip",
+    "dir": "runtime/"
+  },
+  "size": 3230863
 }

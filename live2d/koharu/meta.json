@@ -9,5 +9,10 @@
   },
   "fit": {
     "zoom": 1.0
-  }
+  },
+  "source": {
+    "zip": "https://cubism.live2d.com/sample-data/bin/koharu_haruto/koharu_haruto_ja.zip",
+    "dir": "koharu/runtime/"
+  },
+  "size": 1843633
 }

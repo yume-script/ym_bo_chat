@@ -1,13 +1,18 @@
 {
-  "name": "히지키",
+  "name": "히지키 (고양이)",
   "credit": "live2d",
   "joy": {
-    "motion": "Joy"
+    "motion": "Tap"
   },
   "shock": {
-    "motion": "Shock"
+    "motion": "FlickUp"
   },
   "fit": {
     "zoom": 1.0
-  }
+  },
+  "source": {
+    "zip": "https://cubism.live2d.com/sample-data/bin/tororo_hijiki/tororo_hijiki_ja.zip",
+    "dir": "hijiki/runtime/"
+  },
+  "size": 1344736
 }

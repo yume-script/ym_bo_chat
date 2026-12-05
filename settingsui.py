@@ -25,6 +25,16 @@ GROUPS = [
 ]
 
 
+# 📚 도우미 캐릭터 받기 (히요리 말고는 플러그인에 들어 있지 않다) - settings.js 가 목록을 채운다.
+# 단추는 type="button" (폼 안이라 기본값 submit 이면 설정 저장이 눌린다), 입력 칸에 name 을 두지 않는다 (설정 값이 아님)
+L2D_SECTION = """<section class="ybs-group ybs-l2d">
+<h5 class="ybs-title"><span>🎭</span> 캐릭터 받기 <small>히요리 말고는 여기서 받아야 고를 수 있습니다. 이 서버가 Live2D 공식 사이트·GitHub에서 받아 데이터 폴더에 둡니다 (플러그인을 업데이트해도 남음).</small></h5>
+<div class="ybs-l2d-bar"><button type="button" class="ybs-btn ybs-l2d-all">⬇ 모두 받기</button> <span class="ybs-l2d-msg">불러오는 중…</span></div>
+<table class="ybs-table ybs-l2d-table"><tbody class="ybs-l2d-list"></tbody></table>
+<p class="ybs-desc ybs-l2d-terms">Live2D 샘플 모델은 <a href="https://www.live2d.com/eula/live2d-free-material-license-agreement_en.html" target="_blank" rel="noopener">Live2D 무상 제공 머티리얼 사용 허락 계약</a>과 <a href="https://www.live2d.com/en/learn/sample/model-terms/" target="_blank" rel="noopener">샘플 데이터 이용 약관</a>을 따릅니다 (일반 사용자·소규모 사업자). 아카리는 Live2D 샘플이 아닙니다 (플러그인 live2d/README.md).</p>
+</section>"""
+
+
 def _e(s):
     return html.escape(str(s if s is not None else ""), quote=True)
 
@@ -72,5 +82,7 @@ def render(schema):
         out.append('<table class="ybs-table"><tbody>')
         out.extend(rows)
         out.append('</tbody></table></section>')
+        if title == "화면":
+            out.append(L2D_SECTION)
     out.append('</div>')
     return "\n".join(out) + "\n"

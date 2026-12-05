@@ -9,5 +9,10 @@
   },
   "fit": {
     "zoom": 1.0
-  }
+  },
+  "source": {
+    "zip": "https://cubism.live2d.com/sample-data/bin/simple/simple_ja.zip",
+    "dir": "runtime/"
+  },
+  "size": 238637
 }
