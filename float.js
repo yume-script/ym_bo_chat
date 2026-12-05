@@ -150,6 +150,13 @@
     return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth &&
       getComputedStyle(c).visibility !== 'hidden';
   }
+  // 폰 크기 화면(폭 600px 이하, 또는 눕힌 폰: 높이 500px 이하 + 터치)에서는 나오지 않는다
+  var PHONE = window.matchMedia ? window.matchMedia('(max-width: 600px), (max-height: 500px) and (pointer: coarse)') : null;
+  var COARSE = window.matchMedia ? window.matchMedia('(pointer: coarse)') : null;
+  function phone() {   // 화면 폭으로, 또는 터치 기기의 화면 크기로 (모바일용 viewport 설정이 없는 페이지에서도)
+    if (PHONE && PHONE.matches) return true;
+    return !!(COARSE && COARSE.matches && window.screen && Math.min(screen.width, screen.height) <= 600);
+  }
   // 다른 플러그인의 오른쪽 아래 마스코트(3D 서재 독서도우미 등)와 겹치지 않게 그 왼쪽으로 비킨다
   var OTHERS = ['#ym_reading-mate-mascot'];
   function dodge() {
@@ -237,12 +244,12 @@
 
   dodge();
   window.addEventListener('resize', dodge);
-  setInterval(function () {
-    dodge();
-    var hide = chatVisible();
+  function vis() {   // 채팅 탭을 보고 있거나 폰 크기 화면이면 숨긴다
+    var hide = phone() || chatVisible();
     if (hide && host.style.display !== 'none') { host.style.display = 'none'; clearTimeout(timer); if (L2D) L2D.pause(true); }
-    else if (!hide && host.style.display === 'none') { host.style.display = ''; if (opened()) poll(); if (L2D) L2D.pause(false); }
-  }, 1000);
+    else if (!hide && host.style.display === 'none') { host.style.display = ''; if (opened()) poll(); if (L2D) L2D.pause(false); dodge(); }
+  }
+  setInterval(function () { dodge(); vis(); }, 1000);
 
   // 새 글 배지 (다른 방 포함) - 📚 단추와 창 머리에
   function badge(r, count) {
@@ -262,7 +269,8 @@
     else if (ask) L2D.act('shock', '📣 ' + ask.nick + '님이 불렀어요: ' + ask.text);
   }
   window.__ybcFloat = { open: open, close: close, live2d: function () { return L2D; },
-    why: function () { return host.isConnected ? (host.style.display === 'none' ? '채팅 탭이 보인다고 판단해 숨김' : '') : '화면에서 지워짐'; } };
+    phone: phone,
+    why: function () { return host.isConnected ? (host.style.display === 'none' && !phone() ? '채팅 탭이 보인다고 판단해 숨김' : '') : '화면에서 지워짐'; } };
   if (window.__ybcWatch) { window.__ybcWatch.onChange(badge); window.__ybcWatch.refresh(); }
 
   function start() { call('state').then(function (r) {
@@ -610,8 +618,15 @@
   });
   call('characters').then(function (r) {
     if (r.ok && r.characters && r.characters.list) { CH = r.characters; chrBtn.hidden = false; drawPick(); }
-    if (r.ok && r.characters && r.characters.image && !live2d) useImage();   // 그림 캐릭터를 고른 사람
   }).catch(function () {});
 
-  useLive2D(live2d);
+  vis();
+  function first() {   // 폰에서는 캐릭터를 불러오지도 않는다 (넓어지면 그때)
+    if (phone()) return;
+    if (PHONE && PHONE.removeEventListener) PHONE.removeEventListener('change', first);
+    useLive2D(live2d);
+    if (!live2d) call('characters').then(function (r) { if (r.ok && r.characters && r.characters.image && !L2D) useImage(); }).catch(function () {});
+  }
+  if (PHONE && PHONE.addEventListener) PHONE.addEventListener('change', function () { vis(); });
+  if (phone() && PHONE && PHONE.addEventListener) PHONE.addEventListener('change', first); else first();
 })();

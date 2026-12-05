@@ -78,7 +78,17 @@
       setTimeout(function () { var why = f.why && f.why(); if (why && card.isConnected) fnote('📚 독서도우미 창이 보이지 않습니다: ' + why); }, 2500);
     }).catch(function (e) { fnote('📚 독서도우미 창을 띄우지 못했습니다: ' + (e && e.message || e)); });
   }
+  function isPhone() {   // float.js의 phone()과 같은 기준
+    var m = window.matchMedia;
+    if (!m) return false;
+    if (m('(max-width: 600px), (max-height: 500px) and (pointer: coarse)').matches) return true;
+    return m('(pointer: coarse)').matches && !!window.screen && Math.min(screen.width, screen.height) <= 600;
+  }
   floatBtn.addEventListener('click', function () {
+    if (isPhone()) {   // 폰 크기 화면에는 떠 있는 창이 없다 → 채팅 탭으로
+      if (typeof window.selectCategory === 'function') window.selectCategory('plugin_' + pluginId);
+      return;
+    }
     ensureFloat().then(function (f) { f.open(); }).catch(function (e) { fnote('📚 독서도우미 창을 띄우지 못했습니다: ' + (e && e.message || e)); });
   });
   function badge(r, count) {
