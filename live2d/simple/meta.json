@@ -11,8 +11,7 @@
     "zoom": 1.0
   },
   "source": {
-    "zip": "https://cubism.live2d.com/sample-data/bin/simple/simple_ja.zip",
-    "dir": "runtime/"
+    "raw": "https://raw.githubusercontent.com/yume-script/ym_bo_chat/live2d-models/simple/"
   },
   "size": 238637
 }

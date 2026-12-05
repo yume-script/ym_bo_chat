@@ -12,8 +12,7 @@
     "top": 0.02
   },
   "source": {
-    "zip": "https://cubism.live2d.com/sample-data/bin/haru_greeter/haru_greeter_ja.zip",
-    "dir": "runtime/"
+    "raw": "https://raw.githubusercontent.com/yume-script/ym_bo_chat/live2d-models/haru_greeter/"
   },
   "size": 3230863
 }

@@ -11,8 +11,7 @@
     "zoom": 1.0
   },
   "source": {
-    "zip": "https://cubism.live2d.com/sample-data/bin/tororo_hijiki/tororo_hijiki_ja.zip",
-    "dir": "hijiki/runtime/"
+    "raw": "https://raw.githubusercontent.com/yume-script/ym_bo_chat/live2d-models/hijiki/"
   },
   "size": 1344736
 }

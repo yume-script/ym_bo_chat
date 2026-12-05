@@ -292,7 +292,7 @@ def live2d_catalog():
         out.append({"id": m, "name": name, "size": int(meta.get("size") or 0),
                     "ready": bool(d), "bundled": bool(d) and os.path.dirname(d) == LIVE2D_DIR,
                     "can_get": _get_plan(m) is not None, "state": j.get("state", ""), "error": j.get("error", ""),
-                    "done": int(j.get("done") or 0), "src": "live2d.com" if "zip" in (meta.get("source") or {}) else "GitHub"})
+                    "done": int(j.get("done") or 0), "src": "BO 채팅 GitHub"})
     return out
 
 
