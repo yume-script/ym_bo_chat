@@ -73,6 +73,9 @@
 
 ## 설정
 
+환경설정 화면에서는 아래 항목이 기본·🏠 개인서버 방·🤖 독서도우미 AI·📚 화면·✍️ 글쓰기 제한·🔗 릴레이 연결 묶음별 표로 나뉘어 보입니다
+(`settings.html` - `settingsui.py`의 `GROUPS`로 `config_schema`에서 만듭니다. 항목을 고친 뒤 `WRITE_SETTINGS=1 python -m pytest tests -k settings_html`).
+
 | 키 | 기본값 | 설명 |
 |---|---|---|
 | CHAT_ENABLED | 켬 | 채팅 켜기 |

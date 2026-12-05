@@ -1,0 +1,25 @@
+/* BO 채팅 환경설정: 묶음마다 표 하나 (document 전체에 들어가므로 .ybs 아래로만) */
+.ybs { display: flex; flex-direction: column; gap: 1.1rem; }
+.ybs-group { border: 1px solid rgba(var(--app-panel-border-rgb, 148, 163, 184), 0.18); border-radius: 8px; overflow: hidden;
+  background: rgba(var(--app-panel-rgb, 15, 23, 42), 0.35); }
+.ybs-title { margin: 0; padding: 0.65rem 0.9rem; font-size: 0.95rem; font-weight: 700; color: var(--app-text-primary, #e2e8f0);
+  background: rgba(var(--app-panel-border-rgb, 148, 163, 184), 0.10); border-bottom: 1px solid rgba(var(--app-panel-border-rgb, 148, 163, 184), 0.18); }
+.ybs-title small { margin-left: 0.5rem; font-weight: 400; font-size: 0.76rem; color: var(--app-text-muted, #94a3b8); }
+.ybs-table { width: 100%; border-collapse: collapse; }
+.ybs-table tr + tr { border-top: 1px solid rgba(var(--app-panel-border-rgb, 148, 163, 184), 0.10); }
+.ybs-table th { width: 32%; padding: 0.7rem 0.9rem; text-align: left; vertical-align: top; font-size: 0.85rem; font-weight: 700;
+  color: var(--app-text-primary, #e2e8f0); border-right: 1px solid rgba(var(--app-panel-border-rgb, 148, 163, 184), 0.10); }
+.ybs-table td { padding: 0.6rem 0.9rem; vertical-align: top; }
+.ybs-table input[type=text], .ybs-table input[type=password], .ybs-table input[type=number], .ybs-table select {
+  box-sizing: border-box; width: 100%; max-width: 480px; background: rgba(var(--app-panel-rgb, 15, 23, 42), 0.6);
+  border: 1px solid rgba(var(--app-panel-border-rgb, 148, 163, 184), 0.18); color: var(--app-text-primary, #e2e8f0);
+  padding: 0.5rem 0.7rem; border-radius: 6px; outline: none; font-size: 0.85rem; }
+.ybs-table input:focus, .ybs-table select:focus { border-color: rgba(168, 85, 247, 0.6); }
+.ybs-check { display: inline-flex; align-items: center; gap: 0.45rem; margin: 0; color: var(--app-text-muted, #94a3b8); cursor: pointer; }
+.ybs-desc { margin: 0.35rem 0 0; font-size: 0.75rem; line-height: 1.45; color: var(--app-text-muted, #94a3b8); }
+.ybs-table tr.ybs-off th, .ybs-table tr.ybs-off td { opacity: 0.45; }
+@media (max-width: 640px) {
+  .ybs-table th, .ybs-table td { display: block; width: auto; border-right: 0; }
+  .ybs-table th { padding-bottom: 0.2rem; }
+  .ybs-table td { padding-top: 0.2rem; }
+}

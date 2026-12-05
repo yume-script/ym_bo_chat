@@ -1021,3 +1021,30 @@ def test_doumi_with_claude_in_room(relay):
         assert got[0]["text"] == "클로드가 추천해요" and llm.path == "/v1/messages"
     finally:
         llm.stop()
+
+
+def test_settings_html(relay):
+    """환경설정 화면은 config_schema 를 묶음별 표로 그린 settings.html (스키마와 같아야 함)"""
+    p, mod = make(relay)
+    from importlib import import_module
+    sui = import_module(mod.__name__ + ".settingsui")
+    schema = p.config_schema
+    want = sui.render(schema)
+    path = os.path.join(ROOT, "settings.html")
+    if os.environ.get("WRITE_SETTINGS"):
+        open(path, "w", encoding="utf-8").write(want)
+    assert open(path, encoding="utf-8").read() == want, "settings.html 이 오래됨: WRITE_SETTINGS=1 로 다시 만드세요"
+    keys = [f["key"] for f in schema]
+    grouped = [k for g in sui.GROUPS for k in g[3]]
+    assert sorted(grouped) == sorted(keys) and len(grouped) == len(set(grouped))
+    for k in keys:  # 호스트는 폼 안 input·select 를 name 으로 모아 저장한다
+        assert want.count('name="%s"' % k) == 1, k
+    assert want.count('<table class="ybs-table">') == len(sui.GROUPS)
+    assert 'name="CHAT_ENABLED" checked' in want and 'value="litellm" selected' in want
+    assert 'value="hiyori" selected' in want and 'value="off"' in want
+    assert "<script" not in want and 'type="password" name="LLM_API_KEY" value=""' in want
+    css = open(os.path.join(ROOT, "settings.css"), encoding="utf-8").read()
+    assert all(r.strip().startswith((".ybs", "@media", "}", "/*")) or not r.strip() or r.startswith(" ")
+               for r in css.splitlines())
+    js = open(os.path.join(ROOT, "settings.js"), encoding="utf-8").read()
+    assert "root.querySelector" in js and "document.querySelector" not in js
