@@ -1,5 +1,11 @@
 # 변경 이력
 
+## 2.9.0
+- 환경설정 화면을 묶음별 표로: 기본 / 🏠 개인서버 방 / 🤖 독서도우미 AI / 📚 화면 / ✍️ 글쓰기 제한 / 🔗 릴레이 연결
+  - 표마다 왼쪽은 항목 이름, 오른쪽은 입력 칸과 설명. 폰 폭에서는 위아래로 쌓인다
+  - 꺼진 기능에 딸린 칸은 흐리게 (예: 독서도우미를 끄면 AI 칸들), AI 연결 방식에 맞춰 주소·모델 칸 예시가 바뀐다
+  - `settings.html`은 `settingsui.py`가 `config_schema`로 만든다 (저장 키·기본값은 그대로, 다시 저장할 필요 없음)
+
 ## 2.8.0
 - 독서도우미 AI 연결 방식 고르기 (`LLM_PROVIDER`): LiteLLM(기본, 예전 그대로) / ChatGPT(OpenAI API) / Claude(Anthropic API) / Gemini(Google AI API)
   - ChatGPT·Claude·Gemini는 API 키만 넣으면 공식 주소로 바로 부른다 (주소를 넣으면 프록시로)

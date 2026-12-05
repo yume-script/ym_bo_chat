@@ -1,0 +1,51 @@
+<div class="ybs">
+<section class="ybs-group">
+<h5 class="ybs-title"><span>💬</span> 기본 <small>채팅을 켜고, 다른 서버에 보일 이름과 함께 쓸 방을 정합니다.</small></h5>
+<table class="ybs-table"><tbody>
+<tr data-key="CHAT_ENABLED"><th scope="row">채팅 켜기</th><td><label class="ybs-check"><input type="checkbox" name="CHAT_ENABLED" checked> <span>사용</span></label></td></tr>
+<tr data-key="SERVER_NAME"><th scope="row">이 서버 이름 (비우면 접속 주소)</th><td><input type="text" name="SERVER_NAME" value=""><p class="ybs-desc">다른 서버 사람들에게 &#x27;대화명@서버 이름&#x27;으로 보입니다. 비워 두면 사람들이 접속한 주소(예: books.zeeps.net)를 씁니다.</p></td></tr>
+<tr data-key="ROOMS"><th scope="row">채팅방 (쉼표로 구분, 최대 8개)</th><td><input type="text" name="ROOMS" value="전체"><p class="ybs-desc">방 이름이 같은 다른 서버와 같은 방이 됩니다. 예: 전체, 만화, 소설</p></td></tr>
+</tbody></table></section>
+<section class="ybs-group">
+<h5 class="ybs-title"><span>🏠</span> 개인서버 방 <small>이 서버로 들어온 사람끼리만 쓰는 방입니다.</small></h5>
+<table class="ybs-table"><tbody>
+<tr data-key="LOCAL_ROOM"><th scope="row">🏠 개인서버 방 켜기</th><td><label class="ybs-check"><input type="checkbox" name="LOCAL_ROOM" checked> <span>사용</span></label><p class="ybs-desc">이 서버(같은 도메인)로 들어온 사람끼리만 쓰는 방. 이 서버에만 저장되고 릴레이를 쓰지 않습니다.</p></td></tr>
+<tr data-key="LOCAL_ROOM_NAME"><th scope="row">개인서버 방 이름 (비우면 사용 중인 도메인)</th><td><input type="text" name="LOCAL_ROOM_NAME" value=""></td></tr>
+</tbody></table></section>
+<section class="ybs-group">
+<h5 class="ybs-title"><span>🤖</span> 독서도우미 AI <small>개인서버 방에서 &#x27;@독서도우미&#x27;로 부르는 AI 입니다.</small></h5>
+<table class="ybs-table"><tbody>
+<tr data-key="BOT_ENABLED"><th scope="row">독서도우미 켜기 (개인서버 방에서 &#x27;@독서도우미&#x27;로 부름)</th><td><label class="ybs-check"><input type="checkbox" name="BOT_ENABLED" checked> <span>사용</span></label></td></tr>
+<tr data-key="LLM_PROVIDER"><th scope="row">독서도우미 AI 연결 방식</th><td><select name="LLM_PROVIDER"><option value="litellm" selected>LiteLLM (OpenAI 호환 서버)</option><option value="openai">ChatGPT (OpenAI API)</option><option value="anthropic">Claude (Anthropic API)</option><option value="gemini">Gemini (Google AI API)</option></select><p class="ybs-desc">LiteLLM은 주소·모델이 필요합니다. ChatGPT·Claude·Gemini는 API 키를 넣으면 공식 주소로 바로 부릅니다.</p></td></tr>
+<tr data-key="LLM_BASE_URL"><th scope="row">AI 주소 (LiteLLM은 필수, 나머지는 비우면 공식 주소)</th><td><input type="text" name="LLM_BASE_URL" value=""><p class="ybs-desc">LiteLLM 예: http://litellm:4000/v1 (뒤에 /chat/completions 를 붙여 부름). ChatGPT·Claude·Gemini는 프록시를 거칠 때만 넣습니다.</p></td></tr>
+<tr data-key="LLM_API_KEY"><th scope="row">AI API 키 (LiteLLM은 없으면 비움)</th><td><input type="password" name="LLM_API_KEY" value="" autocomplete="new-password"><p class="ybs-desc">ChatGPT: platform.openai.com, Claude: platform.claude.com, Gemini: aistudio.google.com 에서 만든 키</p></td></tr>
+<tr data-key="LLM_MODEL"><th scope="row">AI 모델 이름</th><td><input type="text" name="LLM_MODEL" value=""><p class="ybs-desc">LiteLLM: 등록한 model_name / ChatGPT: 예 gpt-5-mini / Claude: 비우면 claude-opus-5-5 (예 claude-sonnet-5-5, claude-haiku-5-5) / Gemini: 예 gemini-2.5-flash</p></td></tr>
+<tr data-key="BOT_NAME"><th scope="row">도우미 이름</th><td><input type="text" name="BOT_NAME" value="독서도우미"></td></tr>
+<tr data-key="BOT_PROMPT"><th scope="row">도우미 성격·지시 (비우면 기본 독서도우미)</th><td><input type="text" name="BOT_PROMPT" value=""></td></tr>
+</tbody></table></section>
+<section class="ybs-group">
+<h5 class="ybs-title"><span>📚</span> 화면 <small>접속 중 알림, 링크 미리 보기, 떠 있는 창과 캐릭터.</small></h5>
+<table class="ybs-table"><tbody>
+<tr data-key="PRESENCE"><th scope="row">지금 접속 중 알리기</th><td><label class="ybs-check"><input type="checkbox" name="PRESENCE" checked> <span>사용</span></label><p class="ybs-desc">이 서버 접속 인원·대화명을 다른 서버에 알리고 다른 서버 인원도 봅니다 (바뀔 때만, 2분에 한 번까지).</p></td></tr>
+<tr data-key="LINK_PREVIEW"><th scope="row">링크 미리 보기</th><td><label class="ybs-check"><input type="checkbox" name="LINK_PREVIEW" checked> <span>사용</span></label><p class="ybs-desc">글 속 주소의 제목·설명을 이 서버가 읽어 와 보여 줍니다 (공개 인터넷 주소만, 그림 제외).</p></td></tr>
+<tr data-key="FLOAT"><th scope="row">떠 있는 📚 독서도우미·채팅 창</th><td><label class="ybs-check"><input type="checkbox" name="FLOAT" checked> <span>사용</span></label><p class="ybs-desc">오른쪽 아래 📚 단추로 어느 메뉴에서든 🏠 방(독서도우미)·전체 방에서 바로 대화합니다. 채팅 탭을 볼 때는 숨습니다.</p></td></tr>
+<tr data-key="LIVE2D"><th scope="row">📚 도우미 캐릭터 (Live2D)</th><td><select name="LIVE2D"><option value="hiyori" selected>히요리 (모모세 히요리)</option><option value="akari">아카리</option><option value="haru">하루</option><option value="mao">마오 (니지이로 마오)</option><option value="rice">라이스 (라이스 글래스필드)</option><option value="mark">마크</option><option value="hijiki">히지키</option><option value="wanko">완코 (완코로모치)</option><option value="haru_greeter">하루 (접수처)</option><option value="miara">미아라</option><option value="shizuku">시즈쿠</option><option value="izumi">이즈미</option><option value="epsilon">엡실론</option><option value="chitose">치토세</option><option value="hibiki">히비키</option><option value="kei">케이</option><option value="koharu">코하루</option><option value="haruto">하루토</option><option value="tororo">토로로 (고양이)</option><option value="nito">니토</option><option value="ni_j">니제이 (니토)</option><option value="nico">니코 (니토)</option><option value="nietzsche">니체 (니토)</option><option value="nipsilon">니프실론 (니토)</option><option value="gantzert">간체르트 &amp; 펠릭산더</option><option value="simple">심플 모델</option><option value="off">끄기 (📚 단추만)</option></select><p class="ybs-desc">떠 있는 창의 📚 단추 대신 움직이는 캐릭터를 띄웁니다. 그리는 라이브러리는 Live2D 공식·jsDelivr에서 받습니다. 아카리 말고는 Live2D Inc. 샘플 (Live2D 무상 제공 머티리얼 사용 허락 계약 · 샘플 데이터 이용 약관) - 플러그인 live2d/README.md</p></td></tr>
+</tbody></table></section>
+<section class="ybs-group">
+<h5 class="ybs-title"><span>✍️</span> 글쓰기 제한 <small>누가, 얼마나, 어떤 글을 쓸 수 있는지.</small></h5>
+<table class="ybs-table"><tbody>
+<tr data-key="WRITE_ROLE"><th scope="row">글 쓰기</th><td><select name="WRITE_ROLE"><option value="all" selected>로그인한 모두</option><option value="admin">관리자만 (나머지는 읽기만)</option></select></td></tr>
+<tr data-key="USER_PER_MIN"><th scope="row">사람마다 1분에 쓸 수 있는 글 수</th><td><input type="text" name="USER_PER_MIN" value="6"></td></tr>
+<tr data-key="MAX_LEN"><th scope="row">글 한 개 최대 글자 수 (10~1000)</th><td><input type="text" name="MAX_LEN" value="300"></td></tr>
+<tr data-key="BANNED_WORDS"><th scope="row">금칙어 (쉼표로 구분)</th><td><input type="text" name="BANNED_WORDS" value=""></td></tr>
+</tbody></table></section>
+<section class="ybs-group">
+<h5 class="ybs-title"><span>🔗</span> 릴레이 연결 <small>다른 서버와 글을 주고받는 릴레이 설정. 보통은 그대로 둡니다.</small></h5>
+<table class="ybs-table"><tbody>
+<tr data-key="POLL_SEC"><th scope="row">새 글 확인 간격 (초, 2~60)</th><td><input type="text" name="POLL_SEC" value="4"><p class="ybs-desc">보는 사람이 있을 때만 이 서버가 릴레이에 묻습니다 (보는 사람 수와 상관없이 한 번).</p></td></tr>
+<tr data-key="RELAY_URL"><th scope="row">릴레이 주소</th><td><input type="text" name="RELAY_URL" value="https://bo-plugin-relay.fly.dev"></td></tr>
+<tr data-key="RELAY_PLUGIN_ID"><th scope="row">릴레이에 등록된 채팅 plugin_id</th><td><input type="text" name="RELAY_PLUGIN_ID" value="ym_bo_chat"><p class="ybs-desc">릴레이에 필드 room, nick, text, server (모두 TEXT)로 등록·승인된 plugin_id. 함께 채팅할 서버끼리 같아야 합니다.</p></td></tr>
+<tr data-key="RELAY_USER_ID"><th scope="row">이 서버의 릴레이 사용자 ID (비우면 자동)</th><td><input type="text" name="RELAY_USER_ID" value=""><p class="ybs-desc">비워 두면 처음 쓸 때 만들어 데이터 폴더에 저장합니다.</p></td></tr>
+<tr data-key="RELAY_SECRET_TOKEN"><th scope="row">이 서버의 릴레이 비밀 토큰 (비우면 자동)</th><td><input type="password" name="RELAY_SECRET_TOKEN" value="" autocomplete="new-password"></td></tr>
+</tbody></table></section>
+</div>
