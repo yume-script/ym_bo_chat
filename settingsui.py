@@ -15,7 +15,7 @@ GROUPS = [
     ("개인서버 방", "🏠", "이 서버로 들어온 사람끼리만 쓰는 방입니다.",
      ["LOCAL_ROOM", "LOCAL_ROOM_NAME"]),
     ("독서도우미 AI", "🤖", "개인서버 방에서 '@독서도우미'로 부르는 AI 입니다.",
-     ["BOT_ENABLED", "LLM_PROVIDER", "LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "BOT_NAME", "BOT_PROMPT"]),
+     ["BOT_ENABLED", "LLM_PROVIDER", "LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "BOT_MCP", "BOT_NAME", "BOT_PROMPT"]),
     ("화면", "📚", "접속 중 알림, 링크 미리 보기, 떠 있는 창과 캐릭터.",
      ["PRESENCE", "LINK_PREVIEW", "FLOAT", "LIVE2D"]),
     ("글쓰기 제한", "✍️", "누가, 얼마나, 어떤 글을 쓸 수 있는지.",

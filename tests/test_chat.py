@@ -416,8 +416,9 @@ import time  # noqa: E402
 
 class FakeLLM:
     """LiteLLM·OpenAI(/chat/completions)·Claude(/messages)·Gemini(:generateContent) 흉내"""
-    def __init__(self, answer="안녕하세요, 독서도우미예요!", status=200, delay=0):
+    def __init__(self, answer="안녕하세요, 독서도우미예요!", status=200, delay=0, tool_calls=None):
         self.bodies, self.headers = [], []
+        self.tool_calls = list(tool_calls or [])   # 도구가 오면 차례로 부를 [(이름, 인자)]
         me = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -430,8 +431,21 @@ class FakeLLM:
                 me.headers.append(dict(self.headers))
                 me.path = self.path
                 time.sleep(delay)
+                call = me.tool_calls.pop(0) if (me.tool_calls and body.get("tools") and not body.get("tool_choice")
+                                                 and not body.get("toolConfig")) else None
                 if status != 200:
                     d = {"error": "bad model"}
+                elif call and self.path.endswith("/messages"):
+                    d = {"type": "message", "role": "assistant", "stop_reason": "tool_use",
+                         "content": [{"type": "thinking", "thinking": "", "signature": "sig"},
+                                     {"type": "tool_use", "id": "tu%d" % len(me.bodies), "name": call[0], "input": call[1]}]}
+                elif call and ":generateContent" in self.path:
+                    d = {"candidates": [{"content": {"role": "model", "parts": [
+                        {"functionCall": {"name": call[0], "args": call[1]}, "thoughtSignature": "sig"}]}, "finishReason": "STOP"}]}
+                elif call:
+                    d = {"choices": [{"message": {"role": "assistant", "content": None, "tool_calls": [
+                        {"id": "c%d" % len(me.bodies), "type": "function",
+                         "function": {"name": call[0], "arguments": json.dumps(call[1], ensure_ascii=False)}}]}}]}
                 elif self.path.endswith("/messages"):        # Claude (Anthropic Messages API)
                     d = {"type": "message", "role": "assistant", "stop_reason": "refusal" if answer == "REFUSE" else "end_turn",
                          "content": [] if answer == "REFUSE" else
@@ -1195,3 +1209,209 @@ def test_settings_html(relay):
                for r in css.splitlines())
     js = open(os.path.join(ROOT, "settings.js"), encoding="utf-8").read()
     assert "root.querySelector" in js and "document.querySelector" not in js
+
+
+FAKE_MCP_SERVER = """
+import json
+from mcp.server.mcpserver import MCPServer
+mcp = MCPServer("bookoasis")
+CALLS = []
+
+def _quiet(fn, *a, **k):
+    raise AssertionError("_quiet 은 바꿔 두어야 한다 (웹 프로세스에서 stdout 을 바꾸지 않게)")
+
+@mcp.tool()
+def search_books(query: str = "", db_type: str = "general", limit: int = 20) -> dict:
+    \"\"\"서재에서 제목/시리즈명으로 시리즈를 검색합니다.\"\"\"
+    def run():
+        CALLS.append(("search_books", query, db_type))
+        return {"series": [{"series_name": "어린 왕자", "author": "생텍쥐페리", "db_type": db_type}]}
+    return _quiet(run)
+
+@mcp.tool()
+def get_library_stats(db_type: str = "general") -> dict:
+    \"\"\"서재 통계\"\"\"
+    return _quiet(lambda: {"total_series_count": 1234})
+
+@mcp.tool()
+def run_readonly_query(db_type: str = "general", sql: str = "") -> dict:
+    \"\"\"읽기 전용 SQL\"\"\"
+    CALLS.append(("run_readonly_query", sql))
+    return {"rows": [[42]]}
+
+@mcp.tool()
+def broken() -> dict:
+    \"\"\"늘 실패\"\"\"
+    raise RuntimeError("서비스 오류")
+"""
+
+
+class _FakeTool:
+    def __init__(self, fn):
+        import inspect
+        self.fn, self.name, self.description = fn, fn.__name__, fn.__doc__ or ""
+        props = {}
+        for n, p in inspect.signature(fn).parameters.items():
+            props[n] = {"type": {str: "string", int: "integer"}.get(p.annotation, "string"), "default": p.default}
+        self.input_schema = {"type": "object", "properties": props, "title": fn.__name__ + "Arguments"}
+
+
+class _FakeMCPServer:
+    """mcp 패키지의 MCPServer 흉내 (tool 데코레이터·list_tools·call_tool)"""
+    def __init__(self, name):
+        self.tools = {}
+
+    def tool(self):
+        def deco(fn):
+            self.tools[fn.__name__] = _FakeTool(fn)
+            return fn
+        return deco
+
+    async def list_tools(self):
+        return list(self.tools.values())
+
+    async def call_tool(self, name, arguments):
+        import types
+        if name not in self.tools:
+            raise ValueError("Unknown tool: %s" % name)
+        import inspect
+        sig = inspect.signature(self.tools[name].fn).parameters
+        args = {k: (int(v) if sig[k].annotation is int else v) for k, v in arguments.items()}   # 인자 검증 흉내
+        out = self.tools[name].fn(**args)
+        return types.SimpleNamespace(content=[types.SimpleNamespace(type="text", text=json.dumps(out, ensure_ascii=False))],
+                                     structured_content=None, is_error=False)
+
+
+@pytest.fixture()
+def fake_mcp(tmp_path, monkeypatch):
+    import types
+    pkg = types.ModuleType("mcp")
+    srv = types.ModuleType("mcp.server")
+    ms = types.ModuleType("mcp.server.mcpserver")
+    ms.MCPServer = _FakeMCPServer
+    for name, m in (("mcp", pkg), ("mcp.server", srv), ("mcp.server.mcpserver", ms)):
+        monkeypatch.setitem(sys.modules, name, m)
+    path = tmp_path / "mcp_server.py"
+    path.write_text(FAKE_MCP_SERVER, encoding="utf-8")
+    monkeypatch.setenv("YM_BO_CHAT_MCP_SERVER", str(path))
+    yield path
+
+
+def _summon(p, mod, llm, provider, admin, text="@독서도우미 서재에 어린 왕자 있어?", **cfg):
+    fakecore.PLUGIN_CONFIG["ym_bo_chat"].update(dict({"LLM_PROVIDER": provider, "LLM_BASE_URL": llm.url, "LLM_MODEL": "m",
+                                                      "LLM_API_KEY": "k"}, **cfg))
+    fakecore.SESSION.update(username="admin" if admin else "kim", role="admin" if admin else "user", user_id=1 if admin else 2)
+    if not admin:
+        mod.bochat.set_nick("kim", "김독서")
+    n = len(llm.bodies)
+    assert fakecore.act(p, "send", {"room": "@local", "text": text})["ok"]
+    before = len([m for m in fakecore.act(p, "list", {"room": "@local"})["messages"] if m["bot"]])
+    bots = lambda: [m for m in fakecore.act(p, "list", {"room": "@local"})["messages"] if m["bot"]]
+    assert wait_for(lambda: len(bots()) > before - 1 and len(bots()) >= 1 and not mod.bochat_hub_typing(p) and len(llm.bodies) > n, sec=10)
+    wait_for(lambda: len(bots()) > before, sec=10)
+    return bots(), llm.bodies[n:]
+
+
+def _tool_names(body):
+    ts = body.get("tools") or []
+    if ts and "functionDeclarations" in ts[0]:
+        return sorted(f["name"] for f in ts[0]["functionDeclarations"])
+    return sorted((t.get("function") or t)["name"] for t in ts)
+
+
+def _tool_results(body):
+    """요청에 실린 도구 결과 글들 (세 방식 모두)"""
+    out = []
+    for m in body.get("messages") or []:
+        if m.get("role") == "tool":
+            out.append(m["content"])
+        if isinstance(m.get("content"), list):
+            out += [b["content"] for b in m["content"] if isinstance(b, dict) and b.get("type") == "tool_result"]
+    for c in body.get("contents") or []:
+        out += [pt["functionResponse"]["response"]["result"] for pt in c["parts"] if "functionResponse" in pt]
+    return out
+
+
+@pytest.mark.parametrize("provider", ["litellm", "openai", "anthropic", "gemini"])
+def test_doumi_uses_bookoasis_mcp(relay, fake_mcp, provider):
+    """독서도우미가 BookOasis MCP 도구로 서버 서재를 조회한다 (일반 사용자는 서재 조회 도구만, 관리자는 모두)"""
+    p, mod = make(relay)
+    mod.bochat_hub_typing = lambda prov: prov.hub().local.typing
+    llm = FakeLLM(answer="네, 서재에 『어린 왕자』가 있어요!", tool_calls=[("search_books", {"query": "어린 왕자"})])
+    try:
+        msgs, bodies = _summon(p, mod, llm, provider, admin=False)
+        assert msgs[-1]["text"] == "네, 서재에 『어린 왕자』가 있어요!" and msgs[-1]["bot"]
+        assert len(bodies) == 2
+        assert _tool_names(bodies[0]) == ["get_library_stats", "search_books"]     # 일반 사용자: 서재 조회만
+        res = _tool_results(bodies[1])
+        assert len(res) == 1 and "어린 왕자" in res[0] and "생텍쥐페리" in res[0]
+        system = json.dumps(bodies[0], ensure_ascii=False)
+        assert "BookOasis MCP" in system and "일반 사용자" in system
+        if provider == "anthropic":   # 생각 블록까지 그대로 돌려준다
+            assert bodies[1]["messages"][-2]["content"][0]["type"] == "thinking"
+        if provider == "gemini":      # 생각 서명까지 그대로, 스키마는 parametersJsonSchema 로
+            assert bodies[1]["contents"][-2]["parts"][0]["thoughtSignature"] == "sig"
+            assert "parametersJsonSchema" in bodies[0]["tools"][0]["functionDeclarations"][0]
+        # 관리자: 모든 도구, 관리 도구도 실제로 실행
+        mod.bomcp_calls = mod.bomcp._STATE["mod"].CALLS
+        llm.tool_calls = [("run_readonly_query", {"sql": "SELECT count(*) FROM books"})]
+        msgs, bodies = _summon(p, mod, llm, provider, admin=True, text="@도우미 책 몇 권이야?")
+        assert _tool_names(bodies[0]) == ["broken", "get_library_stats", "run_readonly_query", "search_books"]
+        assert '"rows"' in _tool_results(bodies[1])[0] and "관리자" in json.dumps(bodies[0], ensure_ascii=False)
+        assert ("run_readonly_query", "SELECT count(*) FROM books") in mod.bomcp_calls
+    finally:
+        llm.stop()
+
+
+def test_doumi_mcp_permissions(relay, fake_mcp):
+    p, mod = make(relay)
+    mod.bochat_hub_typing = lambda prov: prov.hub().local.typing
+    core = None
+    llm = FakeLLM(answer="알겠어요")
+    try:
+        # 일반 사용자가 (AI 가 잘못) 관리 도구·성인 서재를 부르면 거절 결과를 돌려받는다 - 실행되지 않음
+        llm.tool_calls = [("run_readonly_query", {"sql": "SELECT * FROM users"}), ("search_books", {"query": "x", "db_type": "adult"}),
+                          ("search_books", {"query": "x", "limit": "많이"}), ("broken", {})]
+        msgs, bodies = _summon(p, mod, llm, "openai", admin=False)
+        core = mod.bomcp._STATE["mod"]
+        res = _tool_results(bodies[-1])
+        assert "관리자만" in res[0] and "성인 서재" in res[1] and res[2].startswith("오류") and "관리자만" in res[3]
+        assert not any(c[0] == "run_readonly_query" for c in core.CALLS) and not any(c[2:] == ("adult",) for c in core.CALLS)
+        # 관리자는 성인 서재도, 실패한 도구는 오류 글로 (도우미는 그래도 답한다)
+        llm.tool_calls = [("search_books", {"query": "x", "db_type": "adult"}), ("broken", {})]
+        msgs, bodies = _summon(p, mod, llm, "openai", admin=True)
+        res = _tool_results(bodies[-1])
+        assert '"adult"' in res[0] and res[1].startswith("오류") and "서비스 오류" in res[1] and msgs[-1]["text"] == "알겠어요"
+        # books: 관리자도 서재 조회만 / off: 도구 없음
+        msgs, bodies = _summon(p, mod, llm, "openai", admin=True, BOT_MCP="books")
+        assert _tool_names(bodies[0]) == ["get_library_stats", "search_books"]
+        msgs, bodies = _summon(p, mod, llm, "openai", admin=True, BOT_MCP="off")
+        assert "tools" not in bodies[0] and "BookOasis MCP" not in json.dumps(bodies[0], ensure_ascii=False)
+        # 도구를 끝없이 부르면 MAX_STEPS 뒤에는 도구 없이 답하게 한다
+        llm.tool_calls = [("get_library_stats", {})] * 20
+        msgs, bodies = _summon(p, mod, llm, "anthropic", admin=False, BOT_MCP="all")
+        assert len(bodies) == mod.localroom.MAX_STEPS + 1 and bodies[-1]["tool_choice"] == {"type": "none"}
+        assert msgs[-1]["text"] == "알겠어요"
+        llm.tool_calls = []
+    finally:
+        llm.stop()
+
+
+def test_doumi_without_core_mcp(relay, monkeypatch, tmp_path):
+    """코어에 MCP 가 없거나 mcp 패키지가 없으면 도구 없이 예전처럼 답한다"""
+    p, mod = make(relay)
+    mod.bochat_hub_typing = lambda prov: prov.hub().local.typing
+    monkeypatch.setenv("YM_BO_CHAT_MCP_SERVER", str(tmp_path / "none.py"))
+    llm = FakeLLM(answer="그냥 답")
+    try:
+        msgs, bodies = _summon(p, mod, llm, "openai", admin=True)
+        assert msgs[-1]["text"] == "그냥 답" and "tools" not in bodies[0]
+        assert "tools/mcp_server.py" in mod.bomcp.error()
+        bad = tmp_path / "bad.py"
+        bad.write_text("from mcp.server.mcpserver import MCPServer\n", encoding="utf-8")
+        monkeypatch.setitem(sys.modules, "mcp", None)
+        monkeypatch.setenv("YM_BO_CHAT_MCP_SERVER", str(bad))
+        msgs, bodies = _summon(p, mod, llm, "gemini", admin=True)
+        assert "tools" not in bodies[0] and "불러오지 못했습니다" in mod.bomcp.error()
+    finally:
+        llm.stop()

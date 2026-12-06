@@ -1,5 +1,13 @@
 # 변경 이력
 
+## 2.11.0
+- 독서도우미를 **BookOasis MCP**에 연결: 코어 MCP 서버(`tools/mcp_server.py`)의 도구를 AI 에게 주어, 이 서버 서재 전체를 찾아보고 답한다
+  - 별도 프로세스 없이 같은 파일을 웹 프로세스에서 불러와 등록된 도구 목록·실행을 그대로 쓴다 (코어가 도구를 늘리면 도우미도 함께)
+  - LiteLLM·OpenAI·Anthropic·Gemini 네 방식 모두 도구 호출 반복 (최대 8번, 마지막은 도구 없이 답)
+  - 권한: 서재 조회(`search_books`·`get_random_book`·`get_library_stats`)는 누구나, 그 밖의 도구(진단·로그·SQL·API·쓰기)는 관리자가 부를 때만, 성인 서재는 관리자만. 쓰기는 코어 'MCP 쓰기 도구 허용'도 필요
+  - 새 설정 `BOT_MCP`: all(기본) / books / off
+  - 코어에 `mcp` 패키지가 없거나 MCP 서버가 없으면 도구 없이 지금처럼 답한다
+
 ## 2.10.1
 - 캐릭터 받기를 Live2D 공식 사이트 대신 **BO 채팅 GitHub 저장소**에서: `live2d-models` 브랜치
   (`https://raw.githubusercontent.com/yume-script/ym_bo_chat/live2d-models/<모델>/`)에 쓰는 파일만 두고 하나씩 받는다
