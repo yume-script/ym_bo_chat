@@ -58,6 +58,14 @@
   - **Claude (Anthropic API)**: `LLM_API_KEY`만 넣으면 됩니다. 모델은 비우면 `claude-opus-5-5` (예: `claude-sonnet-5-5`, `claude-haiku-5-5`).
     채팅 답이라 노력(effort)을 `low`로 보내고, 최신 모델은 거절되면 다른 Claude 모델이 이어 답하게(`fallbacks: "default"`) 합니다.
   - **Gemini (Google AI API)**: `LLM_API_KEY`와 `LLM_MODEL`(예: `gemini-2.5-flash`). 주소는 비우면 `https://generativelanguage.googleapis.com/v1beta`
+  - **BookOasis MCP 연결**: 도우미가 코어 MCP 서버(`tools/mcp_server.py`)의 도구를 직접 써서 **이 서버 서재 전체**를 찾아보고 답합니다
+    (예: "판타지 소설 추천해 줘", "서재에 책이 몇 권이야?", 관리자라면 "표지 없는 책 찾아 줘", "최근 오류 로그 봐 줘").
+    네 가지 연결 방식 모두 도구 호출을 씁니다 (한 번 부를 때 도구 최대 8번).
+    - 누구나: 서재 조회 도구(`search_books`, `get_random_book`, `get_library_stats`). 성인 서재는 관리자만
+    - 관리자가 부를 때만: 그 밖의 모든 MCP 도구 (진단·로그·읽기 전용 SQL·API 호출·책 정보 고치기 등). 쓰기 도구는 코어 설정 'MCP 쓰기 도구 허용'도 켜져 있어야 동작
+    - 설정 `BOT_MCP`: `all`(기본, 위와 같이) / `books`(서재 조회만, 관리자도) / `off`(쓰지 않음)
+    - 코어에 `mcp` 패키지(`mcp>=2`)와 `tools/mcp_server.py`가 있어야 합니다. 없으면 도우미는 도구 없이 대화만 합니다 (로그에 까닭)
+    - 도우미 답은 🏠 방 사람 모두에게 보이므로, 관리자가 부른 조회 결과도 방에 그대로 올라갑니다
   - 키는 각 회사 콘솔(platform.openai.com, platform.claude.com, aistudio.google.com)에서 만들고, 쓴 만큼 그 회사에 요금이 나갑니다.
 - **답장·공감**: 글의 [답장]으로 원래 글을 붙여 답하고, 😊로 👍 ❤️ 😂 😮 😢 📖 공감을 남깁니다 (릴레이 room `@react`).
 - **링크·꾸미기**: 주소는 링크가 되고 제목·설명 미리 보기가 붙습니다 (서버가 공개 주소만 읽음). `**굵게**`, `` `코드` ``, `@대화명`.
@@ -88,6 +96,7 @@
 | LLM_BASE_URL | | AI 주소 (LiteLLM은 필수, 예: http://litellm:4000/v1 / 나머지는 비우면 공식 주소) |
 | LLM_API_KEY | | AI API 키 (LiteLLM은 없으면 비움) |
 | LLM_MODEL | | AI 모델 이름 (Claude는 비우면 claude-opus-5-5) |
+| BOT_MCP | all | BookOasis MCP 도구: all = 서재 조회는 누구나·나머지는 관리자 / books = 서재 조회만 / off = 쓰지 않음 |
 | BOT_NAME | 독서도우미 | 부르는 이름 (`@이름`) |
 | BOT_PROMPT | (기본 독서도우미) | 도우미 성격·지시 |
 | PRESENCE | 켬 | 지금 접속 중 알리기·보기 |

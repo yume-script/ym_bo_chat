@@ -5,7 +5,7 @@
   var MODEL = { litellm: 'LiteLLM에 등록한 model_name', openai: '예: gpt-5-mini', anthropic: '비우면 claude-opus-5-5', gemini: '예: gemini-2.5-flash' };
   var URL = { litellm: 'http://litellm:4000/v1', openai: '비우면 공식 주소', anthropic: '비우면 공식 주소', gemini: '비우면 공식 주소' };
   var DEP = { CHAT_ENABLED: ['SERVER_NAME', 'ROOMS'], LOCAL_ROOM: ['LOCAL_ROOM_NAME'],
-    BOT_ENABLED: ['LLM_PROVIDER', 'LLM_BASE_URL', 'LLM_API_KEY', 'LLM_MODEL', 'BOT_NAME', 'BOT_PROMPT'], FLOAT: ['LIVE2D'] };
+    BOT_ENABLED: ['LLM_PROVIDER', 'LLM_BASE_URL', 'LLM_API_KEY', 'LLM_MODEL', 'BOT_MCP', 'BOT_NAME', 'BOT_PROMPT'], FLOAT: ['LIVE2D'] };
   function sync() {
     Object.keys(DEP).forEach(function (k) {
       var on = !q(k) || q(k).checked;

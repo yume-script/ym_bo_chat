@@ -54,6 +54,7 @@ DEFAULTS = {
     "FLOAT": "1",
     "LIVE2D": "hiyori",
     "LLM_PROVIDER": "litellm",
+    "BOT_MCP": "all",
     "LOCAL_ROOM_NAME": "",
 }
 KEEP = 1000             # 방마다 기억하는 글 수 (이전 글 보기용, 이 서버가 본 글만)
@@ -291,7 +292,7 @@ class Hub:
         self.verified = None              # (주소, plugin_id, user_id) 확인됨
         self.images = collections.OrderedDict()   # 그림 열쇠 → (data: 주소, 올린 릴레이 사용자)
         self.profiles = {}
-        self.local = localroom.LocalRoom(data_dir, clean_text)                # (대화명, 서버) → (받은 시각, 프로필|None)
+        self.local = localroom.LocalRoom(data_dir, clean_text, plugin_dir=PLUGIN_DIR)                # (대화명, 서버) → (받은 시각, 프로필|None)
         self.reacts = {}                  # 글 번호 → {그림글자: [누가 (대화명@서버)]}
         self.react_recs = []              # 받은 공감 글 (지우고 다시 쓰기용)
         self.react_at = 0.0
@@ -724,7 +725,7 @@ class Hub:
                 self.local.put_image(book["c"], cover)
             m = self.local.add(nick, server_name(cfg), text, user=user, img=key, re=reply, book=book)
             if localroom.called(cfg, text) and localroom.bot_ready(cfg):
-                self.local.summon(cfg, server_name(cfg), nick)
+                self.local.summon(cfg, server_name(cfg), nick, admin)
             return self.local.show(m, user)
         key = ""
         try:

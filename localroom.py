@@ -4,6 +4,7 @@
 - 같은 도메인으로 들어온 사람끼리 대화. 릴레이 하루 쓰기 수를 쓰지 않고, 릴레이가 안 되어도 된다.
 - '@독서도우미'(또는 '@도우미')라고 부르면 고른 AI(LiteLLM·ChatGPT·Claude·Gemini)에 최근 대화를 보내
   독서도우미의 답을 이 방에 올린다 (모두가 함께 본다). 한 번에 하나씩 차례로 답한다.
+- 도우미는 BookOasis MCP 도구(bomcp.py)로 이 서버 서재 전체를 조회한다 (AI 의 도구 호출, 한 번 답에 최대 MAX_STEPS 번).
 """
 import json
 import logging
@@ -16,12 +17,15 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from . import bomcp
+
 log = logging.getLogger("ym_bo_chat")
 
 LOCAL = "@local"          # 화면·서버가 쓰는 방 id
 KEEP = 500                # 이 방에 남기는 글 수 (넘으면 오래된 것부터, 그림도 함께 지움)
 CONTEXT = 20              # 도우미에게 보내는 최근 글 수
 LLM_TIMEOUT = 90
+MAX_STEPS = 8             # 한 번 답할 때 도구를 부르는 횟수 (넘으면 지금까지 알아낸 것으로 답하게)
 DEFAULT_BOT = "독서도우미"
 DEFAULT_PROMPT = ("당신은 BookOasis 서재의 '독서도우미'입니다. 이 서버 사람들이 함께 쓰는 채팅방에 불려 왔습니다. "
                   "책 추천, 읽은 책 이야기, 독서 습관, 줄거리·작가·장르 질문에 친절하고 간결하게 한국어로 답하세요. "
@@ -42,8 +46,9 @@ def _now():
 
 
 class LocalRoom:
-    def __init__(self, data_dir, clean_text, llm_call=None):
+    def __init__(self, data_dir, clean_text, llm_call=None, plugin_dir=""):
         self.data_dir = data_dir        # () -> 폴더
+        self.plugin_dir = plugin_dir    # 코어 MCP 서버를 찾는 데 쓴다 (비우면 도구 없이)
         self.clean_text = clean_text
         self.lock = threading.RLock()
         self.typing = ""                # 도우미가 답을 쓰는 중이면 그 이름
@@ -221,9 +226,9 @@ class LocalRoom:
             return {"cleared": top, "deleted": n}
 
     # ── 독서도우미 ──
-    def summon(self, cfg, server, asker):
-        """차례를 기다렸다가 답한다 (스레드 하나가 하나씩)"""
-        self.jobs.put((cfg, server, asker))
+    def summon(self, cfg, server, asker, admin=False):
+        """차례를 기다렸다가 답한다 (스레드 하나가 하나씩). admin: 부른 사람이 관리자면 관리 도구도"""
+        self.jobs.put((cfg, server, asker, bool(admin)))
         with self.lock:
             if not (self.worker and self.worker.is_alive()):
                 self.worker = threading.Thread(target=self._work, name="ym_bo_chat-doumi", daemon=True)
@@ -232,13 +237,21 @@ class LocalRoom:
     def _work(self):
         while True:
             try:
-                cfg, server, asker = self.jobs.get(timeout=30)
+                cfg, server, asker, admin = self.jobs.get(timeout=30)
             except queue.Empty:
                 return
             name = bot_name(cfg)
             self.typing = name
             try:
-                answer = self.llm_call(cfg, self._prompt(cfg, server, name))
+                how = bomcp.mode(cfg) if self.plugin_dir else "off"
+                tools = bomcp.tools(self.plugin_dir, admin, how) if how != "off" else []
+                msgs = self._prompt(cfg, server, name, asker, admin, tools)
+                if tools:
+                    def run(tool, args, admin=admin, how=how):
+                        return bomcp.call(self.plugin_dir, tool, args, admin, how)
+                    answer = self.llm_call(cfg, msgs, tools=tools, run_tool=run)
+                else:
+                    answer = self.llm_call(cfg, msgs)
                 answer = self.clean_text(answer, 4000) or "(답을 만들지 못했어요)"
             except Exception as e:  # noqa: BLE001 - 도우미가 실패해도 방은 그대로
                 log.warning("독서도우미 답 실패: %s", e)
@@ -247,9 +260,12 @@ class LocalRoom:
                 self.typing = ""
             self.add(name, server, answer, bot=True)
 
-    def _prompt(self, cfg, server, name):
+    def _prompt(self, cfg, server, name, asker="", admin=False, tools=()):
         system = (str(cfg.get("BOT_PROMPT") or "").strip() or DEFAULT_PROMPT).replace("독서도우미", name)
         system += "\n\n(이 채팅방: %s 서버의 개인 방, 오늘(UTC): %s)" % (server, time.strftime("%Y-%m-%d", time.gmtime()))
+        if tools:
+            system += "\n\n" + TOOLS_PROMPT % {"asker": asker or "누군가", "who": "관리자" if admin else "일반 사용자",
+                                               "names": ", ".join(t["name"] for t in tools)}
         msgs = [{"role": "system", "content": system}]
         for m in self.all("")[-CONTEXT:]:
             text = m["text"] + (" (그림 첨부)" if m["img"] else "")
@@ -261,6 +277,15 @@ class LocalRoom:
             else:
                 msgs.append({"role": "user", "content": "%s: %s" % (m["nick"], text)})
         return msgs
+
+
+TOOLS_PROMPT = (
+    "이 서버 BookOasis 서재 전체를 조회하는 도구(BookOasis MCP)를 쓸 수 있습니다: %(names)s. "
+    "서재에 있는 책·시리즈·통계·추천·서재 상태 질문은 짐작하지 말고 먼저 도구로 확인한 뒤, 도구 결과에 있는 것만 "
+    "'서재에 있다'고 말하세요. 도구 결과의 id·경로 같은 내부 값은 꼭 필요할 때만 쓰고, 결과를 그대로 옮기지 말고 사람에게 "
+    "읽기 좋게 간추려 답하세요. 서재 밖 일반 책 이야기는 도구 없이 답해도 됩니다. "
+    "데이터를 바꾸는 [쓰기 도구]는 관리자가 분명히 요청했을 때만 쓰고, 무엇을 바꿨는지 알려 주세요. "
+    "지금 부른 사람: %(asker)s (%(who)s).")
 
 
 def bot_name(cfg):
@@ -346,66 +371,128 @@ _CLAUDE_EFFORT = re.compile(r"^claude-(opus-5|sonnet-5|haiku-5|fable-5|mythos-5|
 _CLAUDE_FALLBACK = ("claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5")
 
 
-def _call_openai(who, base, model, key, messages, compat):
-    url = base if base.endswith("/chat/completions") else base + "/chat/completions"
-    if compat:   # LiteLLM: 예전 그대로 (OpenAI 호환 서버마다 받는 값이 달라 흔한 것만)
-        body = {"model": model, "messages": messages, "max_tokens": 800, "temperature": 0.7}
-    else:        # OpenAI 공식: 새 모델은 max_tokens·temperature 대신 max_completion_tokens
-        body = {"model": model, "messages": messages, "max_completion_tokens": MAX_OUT}
-    d = _post(who, url, body, {"Authorization": "Bearer " + key} if key else {})
+def _args(raw):
+    """도구 인자 (JSON 글 또는 dict) → dict | None"""
+    if isinstance(raw, dict):
+        return raw
     try:
-        return d["choices"][0]["message"]["content"] or ""
-    except (KeyError, IndexError, TypeError):
-        raise RuntimeError("%s 응답을 읽지 못했습니다" % who)
+        v = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return None
+    return v if isinstance(v, dict) else None
 
 
-def _call_anthropic(who, base, model, key, messages):
+def _call_openai(who, base, model, key, messages, compat, tools=None, run_tool=None):
+    url = base if base.endswith("/chat/completions") else base + "/chat/completions"
+    msgs = list(messages)
+    for step in range(MAX_STEPS + 1):
+        if compat:   # LiteLLM: 예전 그대로 (OpenAI 호환 서버마다 받는 값이 달라 흔한 것만)
+            body = {"model": model, "messages": msgs, "max_tokens": 800 if not tools else 2000, "temperature": 0.7}
+        else:        # OpenAI 공식: 새 모델은 max_tokens·temperature 대신 max_completion_tokens
+            body = {"model": model, "messages": msgs, "max_completion_tokens": MAX_OUT}
+        if tools and run_tool:
+            body["tools"] = [{"type": "function", "function": {"name": t["name"], "description": t["description"],
+                                                               "parameters": t["schema"]}} for t in tools]
+            if step == MAX_STEPS:   # 더 부르지 말고 지금까지로 답하게
+                body["tool_choice"] = "none"
+        d = _post(who, url, body, {"Authorization": "Bearer " + key} if key else {})
+        try:
+            msg = d["choices"][0]["message"]
+        except (KeyError, IndexError, TypeError):
+            raise RuntimeError("%s 응답을 읽지 못했습니다" % who)
+        calls = (msg.get("tool_calls") or []) if isinstance(msg, dict) else []
+        if not calls or not run_tool or step == MAX_STEPS:
+            return (msg.get("content") if isinstance(msg, dict) else "") or ""
+        msgs.append({"role": "assistant", "content": msg.get("content") or None, "tool_calls": calls})
+        for c in calls:
+            f = c.get("function") or {}
+            args = _args(f.get("arguments"))
+            out = run_tool(f.get("name"), args) if args is not None else "오류: 도구 인자를 읽지 못했습니다."
+            msgs.append({"role": "tool", "tool_call_id": c.get("id"), "content": out})
+    return ""
+
+
+def _call_anthropic(who, base, model, key, messages, tools=None, run_tool=None):
     system, conv = _split(messages)
     if not conv:
         raise RuntimeError("보낼 대화가 없습니다")
-    body = {"model": model, "max_tokens": MAX_OUT, "messages": conv}
-    if system:
-        body["system"] = system
+    conv = [dict(m) for m in conv]
     headers = {"x-api-key": key, "anthropic-version": ANTHROPIC_VERSION}
-    if _CLAUDE_EFFORT.match(model):
-        body["output_config"] = {"effort": "low"}   # 채팅 답: 낮은 노력이면 충분하고 빠르다
     if model in _CLAUDE_FALLBACK:
-        body["fallbacks"] = "default"
         headers["anthropic-beta"] = "server-side-fallback-2026-07-01"
     url = base if base.endswith("/messages") else base + "/messages"
-    d = _post(who, url, body, headers)
-    if not isinstance(d, dict) or not isinstance(d.get("content"), list):
-        raise RuntimeError("%s 응답을 읽지 못했습니다" % who)
-    if d.get("stop_reason") == "refusal":
-        raise RuntimeError("이 요청에는 답할 수 없다고 합니다")
-    return "".join(b.get("text") or "" for b in d["content"] if isinstance(b, dict) and b.get("type") == "text").strip()
+    for step in range(MAX_STEPS + 1):
+        body = {"model": model, "max_tokens": MAX_OUT, "messages": conv}
+        if system:
+            body["system"] = system
+        if _CLAUDE_EFFORT.match(model):
+            body["output_config"] = {"effort": "low"}   # 채팅 답: 낮은 노력이면 충분하고 빠르다
+        if model in _CLAUDE_FALLBACK:
+            body["fallbacks"] = "default"
+        if tools and run_tool:
+            body["tools"] = [{"name": t["name"], "description": t["description"], "input_schema": t["schema"]} for t in tools]
+            if step == MAX_STEPS:
+                body["tool_choice"] = {"type": "none"}
+        d = _post(who, url, body, headers)
+        if not isinstance(d, dict) or not isinstance(d.get("content"), list):
+            raise RuntimeError("%s 응답을 읽지 못했습니다" % who)
+        if d.get("stop_reason") == "refusal":
+            raise RuntimeError("이 요청에는 답할 수 없다고 합니다")
+        uses = [b for b in d["content"] if isinstance(b, dict) and b.get("type") == "tool_use"]
+        if d.get("stop_reason") != "tool_use" or not uses or not run_tool or step == MAX_STEPS:
+            return "".join(b.get("text") or "" for b in d["content"] if isinstance(b, dict) and b.get("type") == "text").strip()
+        conv.append({"role": "assistant", "content": d["content"]})   # 생각(thinking) 블록까지 그대로 돌려준다
+        conv.append({"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": b.get("id"),
+             "content": run_tool(b.get("name"), b.get("input") if isinstance(b.get("input"), dict) else {})} for b in uses]})
+    return ""
 
 
-def _call_gemini(who, base, model, key, messages):
+def _call_gemini(who, base, model, key, messages, tools=None, run_tool=None):
     system, conv = _split(messages)
     if not conv:
         raise RuntimeError("보낼 대화가 없습니다")
-    body = {"contents": [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]}
-                         for m in _merge(conv)],
-            "generationConfig": {"maxOutputTokens": MAX_OUT}}
-    if system:
-        body["systemInstruction"] = {"parts": [{"text": system}]}
+    contents = [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]} for m in _merge(conv)]
     name = model if model.startswith("models/") else "models/" + model
-    d = _post(who, "%s/%s:generateContent" % (base, urllib.parse.quote(name, safe="/.-_")), body, {"x-goog-api-key": key})
-    try:
-        cand = d["candidates"][0]
-    except (KeyError, IndexError, TypeError):
-        reason = ((d or {}).get("promptFeedback") or {}).get("blockReason") if isinstance(d, dict) else ""
-        raise RuntimeError("이 요청에는 답할 수 없다고 합니다 (%s)" % reason if reason else "%s 응답을 읽지 못했습니다" % who)
-    parts = ((cand.get("content") or {}).get("parts") or [])
-    text = "".join(p.get("text") or "" for p in parts if isinstance(p, dict) and not p.get("thought")).strip()
-    if not text and cand.get("finishReason") not in (None, "STOP", "MAX_TOKENS"):
-        raise RuntimeError("이 요청에는 답할 수 없다고 합니다 (%s)" % cand.get("finishReason"))
-    return text
+    url = "%s/%s:generateContent" % (base, urllib.parse.quote(name, safe="/.-_"))
+    for step in range(MAX_STEPS + 1):
+        body = {"contents": contents, "generationConfig": {"maxOutputTokens": MAX_OUT}}
+        if system:
+            body["systemInstruction"] = {"parts": [{"text": system}]}
+        if tools and run_tool:   # parametersJsonSchema: MCP 도구의 JSON Schema 를 그대로
+            body["tools"] = [{"functionDeclarations": [{"name": t["name"], "description": t["description"],
+                                                        "parametersJsonSchema": t["schema"]} for t in tools]}]
+            if step == MAX_STEPS:
+                body["toolConfig"] = {"functionCallingConfig": {"mode": "NONE"}}
+        d = _post(who, url, body, {"x-goog-api-key": key})
+        try:
+            cand = d["candidates"][0]
+        except (KeyError, IndexError, TypeError):
+            reason = ((d or {}).get("promptFeedback") or {}).get("blockReason") if isinstance(d, dict) else ""
+            raise RuntimeError("이 요청에는 답할 수 없다고 합니다 (%s)" % reason if reason else "%s 응답을 읽지 못했습니다" % who)
+        content = cand.get("content") or {}
+        parts = [p for p in (content.get("parts") or []) if isinstance(p, dict)]
+        fcalls = [p["functionCall"] for p in parts if isinstance(p.get("functionCall"), dict)]
+        if not fcalls or not run_tool or step == MAX_STEPS:
+            text = "".join(p.get("text") or "" for p in parts if not p.get("thought")).strip()
+            if not text and cand.get("finishReason") not in (None, "STOP", "MAX_TOKENS"):
+                raise RuntimeError("이 요청에는 답할 수 없다고 합니다 (%s)" % cand.get("finishReason"))
+            return text
+        contents.append({"role": "model", "parts": parts})   # 생각 서명(thoughtSignature)까지 그대로 돌려준다
+        out = []
+        for fc in fcalls:
+            args = fc.get("args") if isinstance(fc.get("args"), dict) else {}
+            r = {"name": fc.get("name"), "response": {"result": run_tool(fc.get("name"), args)}}
+            if fc.get("id"):
+                r["id"] = fc["id"]
+            out.append({"functionResponse": r})
+        contents.append({"role": "user", "parts": out})
+    return ""
 
 
-def call_llm(cfg, messages):
-    """고른 방식으로 부른다: LiteLLM·ChatGPT(OpenAI 호환 /chat/completions), Claude(/messages), Gemini(:generateContent)"""
+def call_llm(cfg, messages, tools=None, run_tool=None):
+    """고른 방식으로 부른다: LiteLLM·ChatGPT(OpenAI 호환 /chat/completions), Claude(/messages), Gemini(:generateContent).
+    tools·run_tool 을 주면 AI 가 도구를 부를 수 있다 (run_tool(이름, 인자) → 결과 글)"""
     p, base, model, key = llm_conf(cfg)
     who = PROVIDERS[p][0]
     if not model:
@@ -413,7 +500,7 @@ def call_llm(cfg, messages):
     if PROVIDERS[p][3] and not key:
         raise ValueError("%s API 키를 넣어 주세요" % who)
     if p == "anthropic":
-        return _call_anthropic(who, base, model, key, messages)
+        return _call_anthropic(who, base, model, key, messages, tools, run_tool)
     if p == "gemini":
-        return _call_gemini(who, base, model, key, messages)
-    return _call_openai(who, base, model, key, messages, compat=(p == "litellm"))
+        return _call_gemini(who, base, model, key, messages, tools, run_tool)
+    return _call_openai(who, base, model, key, messages, compat=(p == "litellm"), tools=tools, run_tool=run_tool)

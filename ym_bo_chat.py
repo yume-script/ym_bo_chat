@@ -347,6 +347,13 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         {"key": "LLM_MODEL", "label": "AI 모델 이름", "type": "text", "default": "",
          "description": "LiteLLM: 등록한 model_name / ChatGPT: 예 gpt-5-mini / Claude: 비우면 claude-opus-5-5 "
                         "(예 claude-sonnet-5-5, claude-haiku-5-5) / Gemini: 예 gemini-2.5-flash"},
+        {"key": "BOT_MCP", "label": "도우미 서재 조회 (BookOasis MCP)", "type": "select", "default": "all",
+         "options": [{"value": "all", "label": "모든 MCP 도구 (서재 조회는 누구나, 관리 도구는 관리자가 부를 때만)"},
+                     {"value": "books", "label": "서재 조회 도구만 (책 찾기·무작위 추천·통계)"},
+                     {"value": "off", "label": "쓰지 않음"}],
+         "description": "도우미가 BookOasis 내장 MCP 서버의 도구로 이 서버 서재 전체를 조회합니다 (코어 tools/mcp_server.py, mcp 패키지 필요). "
+                        "관리 도구(진단·로그·SQL 조회·API 조회·쓰기)는 관리자가 불렀을 때만, 성인 서재는 관리자만. "
+                        "쓰기 도구는 코어 설정 'MCP 쓰기 도구 허용'도 켜야 동작합니다. 답은 방 사람 모두가 봅니다."},
         {"key": "BOT_NAME", "label": "도우미 이름", "type": "text", "default": "독서도우미"},
         {"key": "BOT_PROMPT", "label": "도우미 성격·지시 (비우면 기본 독서도우미)", "type": "text", "default": ""},
         {"key": "PRESENCE", "label": "지금 접속 중 알리기", "type": "checkbox", "default": True,
