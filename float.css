@@ -47,9 +47,15 @@
 .ybf-avatar { position: relative; width: 170px; height: 230px; cursor: pointer; margin: -10px -12px -18px 0; }
 .ybf-l2d { width: 170px; height: 230px; display: block; filter: drop-shadow(0 6px 10px rgba(0,0,0,0.35)); }
 .ybf-avatar .ybf-badge { top: 18px; right: 22px; }
-.ybf-say { position: absolute; right: 130px; top: 24px; width: max-content; max-width: 230px; padding: 0.45rem 0.7rem; border-radius: 12px 12px 2px 12px; font-size: 0.8rem; line-height: 1.4;
+.ybf-dock { position: relative; display: flex; flex-direction: column; align-items: flex-end; }
+/* 말풍선: 캐릭터(또는 📚 단추) 왼쪽에. 누르면 채팅방, 긴 답은 안에서 굴린다 */
+.ybf-say { position: absolute; right: 64px; bottom: 4px; width: max-content; max-width: 260px; max-height: min(45vh, 320px); overflow-y: auto; scrollbar-width: thin;
+  padding: 0.5rem 0.75rem; border-radius: 12px 12px 2px 12px; font-size: 0.82rem; line-height: 1.45; cursor: pointer;
   background: var(--app-bg-card, #1e1e2e); color: var(--app-text-primary, #eee); border: 1px solid rgba(253,160,133,0.6); box-shadow: 0 6px 18px rgba(0,0,0,0.35);
-  white-space: normal; word-break: keep-all; overflow-wrap: anywhere; pointer-events: none; animation: ybfpop .2s ease-out; }
+  white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; animation: ybfpop .2s ease-out; box-sizing: border-box; }
+.ybf-say:hover { border-color: rgba(253,160,133,0.95); }
+.ybf-say.wait { color: var(--app-text-muted, #aaa); font-style: italic; }
+:host(.l2d) .ybf-say { right: 130px; bottom: auto; top: 24px; }
 @keyframes ybfpop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 :host(.l2d) .ybf-panel { height: min(520px, calc(100vh - 290px)); }
 .ybf-credit { font-size: 0.62rem; color: var(--app-text-muted, #aaa); opacity: 0.7; text-align: right; margin-top: -0.2rem; }
@@ -84,5 +90,16 @@
 :host(.left) { align-items: flex-start; }
 :host(.left) .ybf-avatar { margin: -10px 0 -18px -12px; }
 :host(.top) .ybf-avatar { margin-top: -18px; margin-bottom: -10px; }
-:host(.left) .ybf-say { right: auto; left: 130px; border-radius: 12px 12px 12px 2px; }
-:host(.top) .ybf-say { top: auto; bottom: 24px; }
+:host(.left) .ybf-dock { align-items: flex-start; }
+:host(.left) .ybf-say { right: auto; left: 64px; border-radius: 12px 12px 12px 2px; }
+:host(.left.l2d) .ybf-say { left: 130px; }
+:host(.top) .ybf-say { bottom: auto; top: 4px; }
+:host(.top.l2d) .ybf-say { top: 40px; }
+/* 작은 입력창 (창을 닫아 두었을 때) */
+.ybf-mini { display: flex; align-items: center; gap: 0.25rem; width: 250px; padding: 0.25rem; box-sizing: border-box; border-radius: 999px;
+  background: var(--app-bg-card, #1e1e2e); border: 1px solid rgba(128,128,128,0.35); box-shadow: 0 6px 18px rgba(0,0,0,0.35); }
+.ybf-mini-input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--app-text-primary, #eee); font: inherit; font-size: 0.8rem; padding: 0.2rem 0.3rem; }
+.ybf-mini-open, .ybf-mini-send { flex: none; width: 28px; height: 28px; border-radius: 50%; border: 0; cursor: pointer; padding: 0; font-size: 0.85rem; line-height: 28px; }
+.ybf-mini-open { background: rgba(128,128,128,0.2); }
+.ybf-mini-send { background: var(--app-accent, #5b8def); color: #fff; }
+.ybf-mini-send:disabled { opacity: 0.5; cursor: default; }

@@ -30,5 +30,14 @@
   </form>
   <div class="ybf-credit" hidden></div>
 </section>
-<div class="ybf-avatar" hidden title="📚 독서도우미 · BO 채팅"><canvas class="ybf-l2d"></canvas><span class="ybf-say" hidden></span></div>
-<button type="button" class="ybf-fab" title="📚 독서도우미 · BO 채팅">📚<span class="ybf-badge" hidden></span></button>
+<div class="ybf-dock">
+  <div class="ybf-avatar" hidden title="📚 독서도우미 · BO 채팅"><canvas class="ybf-l2d"></canvas></div>
+  <button type="button" class="ybf-fab" title="📚 독서도우미 · BO 채팅">📚<span class="ybf-badge" hidden></span></button>
+  <div class="ybf-say" hidden title="눌러서 채팅방 열기"></div>
+</div>
+<!-- 창을 닫아 두었을 때: 작은 입력창 (🏠 방으로 보내고, 독서도우미의 답은 말풍선으로) -->
+<form class="ybf-mini" autocomplete="off" hidden>
+  <button type="button" class="ybf-mini-open" title="채팅방 열기">💬</button>
+  <input class="ybf-mini-input" maxlength="300" placeholder="독서도우미에게 물어보기">
+  <button type="submit" class="ybf-mini-send" title="보내기">➤</button>
+</form>
