@@ -2,6 +2,7 @@
 // live2d: 서버 설정의 📚 도우미 캐릭터 ({model, ver, files, model3, meta, credit} 또는 null) → 📚 단추 대신 움직이는 캐릭터.
 // 오른쪽 아래 📚 단추 → 작은 창: 🏠 개인서버 방(독서도우미를 부를 수 있음)과 전체 방에서 바로 대화 (채팅 탭과 같은 대화).
 // 어느 메뉴에 있든 떠 있고, 채팅 탭을 보고 있을 때는 숨는다. 창을 열었을 때만 글을 받는다.
+// 창을 닫아 두면: 새 채팅은 캐릭터 옆 말풍선으로, 작은 입력창으로 보낸 물음에 대한 독서도우미의 답도 말풍선으로 (말풍선을 누르면 채팅방).
 (function () {
   if (window.__ybcFloat) return;
   var host = document.createElement('div');
@@ -15,6 +16,7 @@
   var $ = function (s) { return card.querySelector(s); };
   var listEl = $('.ybw-list'), countEl = $('.ybw-count'), roomsEl = $('.ybw-rooms'), input = $('.ybw-input'), sendBtn = $('.ybw-send');
   var typingEl = $('.ybw-typing'), noteEl = $('.ybw-note'), botBtn = $('.ybw-bot');
+  var mini = shadow.querySelector('.ybf-mini'), miniInput = shadow.querySelector('.ybf-mini-input'), miniSend = shadow.querySelector('.ybf-mini-send');
   var S = null, room = '', last = 0, timer = null, busy = false, gen = 0;
   var LOCAL = '@local';
   function call(action, ctx) {
@@ -129,12 +131,14 @@
   shadow.querySelector('.ybf-close').addEventListener('click', function () { close(); });
   fab.addEventListener('click', function () { if (dragged()) return; if (card.hidden) open(); else close(); });
   var started = false;
-  function open() {
-    card.hidden = false; fab.classList.add('on');
+  function open(toRoom) {
+    card.hidden = false; fab.classList.add('on'); drawMini();
+    if (toRoom && started && S && room !== toRoom && roomsEl.querySelector('[data-room="' + toRoom + '"]')) { pick(toRoom); toRoom = ''; }
+    if (!started) wantRoom = toRoom || '';
     if (!started) { started = true; start(); } else if (room) { poll(); }
     setTimeout(function () { listEl.scrollTop = listEl.scrollHeight; input.focus(); }, 0);
   }
-  function close() { card.hidden = true; fab.classList.remove('on'); clearTimeout(timer); }
+  function close() { card.hidden = true; fab.classList.remove('on'); clearTimeout(timer); drawMini(); }
   avatar.addEventListener('click', function () { if (dragged()) return; if (card.hidden) { open(); if (L2D) L2D.act('joy'); } else close(); });
   function homeVisible() {   // BO 채팅 홈 위젯이 보이면 홈 화면이다 (채팅 탭이 DOM에 남아 있어도 안 보는 중)
     var w = window.__ybcHomeCard;
@@ -263,19 +267,85 @@
     var pv = (r && r.preview) || [], fresh = [];
     if (heardTop === null) { heardTop = {}; pv.forEach(function (m) { heardTop[m.room] = Math.max(heardTop[m.room] || 0, m.id); }); return; }
     pv.forEach(function (m) { if (m.id > (heardTop[m.room] || 0)) { fresh.push(m); heardTop[m.room] = m.id; } });
-    if (!L2D || !card.hidden || host.style.display === 'none') return;
-    var bot = fresh.filter(function (m) { return m.bot; }).pop(), ask = fresh.filter(function (m) { return m.mention && !m.own; }).pop();
-    if (bot) L2D.act('joy', bot.text);
-    else if (ask) L2D.act('shock', '📣 ' + ask.nick + '님이 불렀어요: ' + ask.text);
+    if (!card.hidden || host.style.display === 'none') return;
+    fresh = fresh.filter(function (m) { return !m.own && !shown[m.room + ':' + m.id] && !(waiting && m.bot && m.room === waiting.room); });
+    if (!fresh.length) return;
+    var bot = fresh.filter(function (m) { return m.bot; }).pop(), ask = fresh.filter(function (m) { return m.mention; }).pop();
+    var m = bot || ask || fresh[fresh.length - 1], more = fresh.length - 1;
+    var text = (ask && !bot ? '📣 ' + m.nick + '님이 불렀어요: ' : (m.bot ? '' : m.nick + ': ')) + m.text + (more > 0 ? '\n(새 글 ' + more + '개 더)' : '');
+    react1(bot ? 'joy' : ask ? 'shock' : '', text, { room: m.room, who: m.bot ? '' : (m.room_title || '') });
   }
+  var shown = {};   // 말풍선으로 이미 보인 글 (작은 입력창의 답을 새 글 감시가 다시 띄우지 않게)
+  function react1(kind, text, opt) {   // 캐릭터가 움직이고(있으면) 말풍선
+    if (L2D && kind) L2D.act(kind, null);   // (보통 채팅은 말풍선만)
+    say(text, opt);
+  }
+  // ── 작은 입력창: 창을 닫아 두었을 때 🏠 방으로 보낸다. 독서도우미가 있으면 그에게 묻고(@도우미를 붙여) 답을 말풍선으로 ──
+  var waiting = null;   // {room, after, until, seq}
+  function drawMini() {
+    var ok = !!(S && S.enabled && S.can_write) && card.hidden;
+    mini.hidden = !ok;
+    if (ok) {
+      var bot = miniRoom() === LOCAL && S.bot_ready;
+      miniInput.placeholder = bot ? S.bot + '에게 물어보기' : '메시지 (Enter 보내기)';
+      miniInput.maxLength = S.max_len || 300;
+    }
+  }
+  function miniRoom() {   // 🏠 개인서버 방이 있으면 거기, 없으면 첫 방
+    var rs = (S && S.rooms) || [];
+    return rs.some(function (x) { return x.id === LOCAL; }) ? LOCAL : (rs[0] && rs[0].id) || '';
+  }
+  function miniSendIt() {
+    var text = miniInput.value.trim();
+    if (!text || miniSend.disabled || !S) return;
+    if (!S.nick) { say('채팅방에서 먼저 대화명을 정해 주세요.', { room: miniRoom() }); return; }
+    var to = miniRoom(), bot = to === LOCAL && S.bot_ready;
+    if (bot && text.indexOf('@') < 0) text = '@' + S.bot + ' ' + text;   // 작은 입력창은 도우미에게 묻는 곳
+    miniSend.disabled = true;
+    call('send', { room: to, text: text }).then(function (r) {
+      if (!r.ok) { say('보내지 못했습니다: ' + (r.error || ''), { room: to }); return; }
+      miniInput.value = '';
+      if (r.message) shown[to + ':' + r.message.id] = 1;
+      if (bot && text.indexOf('@' + S.bot) >= 0) {
+        waiting = { room: to, after: (r.message && r.message.id) || 0, until: Date.now() + 120000, seq: (waiting ? waiting.seq : 0) + 1 };
+        say('💭 ' + S.bot + '가 생각하는 중...', { stay: true, room: to });
+        wait(waiting.seq);
+      } else say('보냈어요 ✓', { room: to });
+    }).catch(function (e) { say('보내지 못했습니다: ' + e.message, { room: to }); })
+      .finally(function () { miniSend.disabled = false; });
+  }
+  function wait(seq) {   // 보낸 글 다음에 도우미의 답이 올 때까지 2.5초마다 (창을 열면 창이 이어받는다)
+    if (!waiting || waiting.seq !== seq) return;
+    if (!card.hidden) { waiting = null; return; }
+    if (Date.now() > waiting.until) { waiting = null; say('답이 늦어요. 채팅방에서 확인해 주세요.', { room: LOCAL }); return; }
+    call('list', { room: waiting.room, after: waiting.after }).then(function (r) {
+      if (!waiting || waiting.seq !== seq) return;
+      var ans = ((r && r.ok && r.messages) || []).filter(function (m) { return m.bot; });
+      if (!ans.length) { setTimeout(function () { wait(seq); }, 2500); return; }
+      var m = ans[ans.length - 1], w = waiting;
+      waiting = null;
+      ans.forEach(function (x) { shown[w.room + ':' + x.id] = 1; });
+      if (window.__ybcWatch) window.__ybcWatch.seen(w.room, m.id);   // 말풍선으로 봤으니 읽은 것으로
+      react1('joy', textOf(m), { room: w.room, full: true });
+    }).catch(function () { setTimeout(function () { wait(seq); }, 4000); });
+  }
+  mini.addEventListener('submit', function (e) { e.preventDefault(); miniSendIt(); });
+  miniInput.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); miniSendIt(); } });
+  shadow.querySelector('.ybf-mini-open').addEventListener('click', function () { open(); });
+
   window.__ybcFloat = { open: open, close: close, live2d: function () { return L2D; },
     phone: phone,
     why: function () { return host.isConnected ? (host.style.display === 'none' && !phone() ? '채팅 탭이 보인다고 판단해 숨김' : '') : '화면에서 지워짐'; } };
   if (window.__ybcWatch) { window.__ybcWatch.onChange(badge); window.__ybcWatch.refresh(); }
 
-  function start() { call('state').then(function (r) {
+  var stateP = null, wantRoom = '';
+  function state() {   // 서버 설정·내 대화명·방 목록 (한 번 받아 창과 작은 입력창이 같이 쓴다)
+    if (!stateP) stateP = call('state').then(function (r) { if (r.ok) S = r; else stateP = null; return r; },
+      function (e) { stateP = null; throw e; });
+    return stateP;
+  }
+  function start() { state().then(function (r) {
     if (!r.ok) { empty(r.error || '채팅을 불러오지 못했습니다.'); return; }
-    S = r;
     if (!r.enabled) { empty('채팅이 꺼져 있습니다.'); input.disabled = sendBtn.disabled = true; return; }
     if (!r.can_write) { input.disabled = sendBtn.disabled = true; input.placeholder = '읽기만 할 수 있습니다'; }
     input.maxLength = r.max_len || 300;
@@ -286,7 +356,8 @@
       roomsEl.appendChild(b);
     });
     botBtn.title = r.bot + ' 부르기';
-    if (rooms.length) pick(rooms[0].id);
+    var first = rooms.filter(function (x) { return x.id === wantRoom; })[0] || rooms[0];
+    if (first) pick(first.id);
   }).catch(function (e) { started = false; empty('채팅을 불러오지 못했습니다: ' + e.message); }); }
 
   // ── 📚 도우미 캐릭터 (Live2D) ──
@@ -413,14 +484,24 @@
         });
       });
   }
-  var sayTimer = null;
-  function say(text) {   // 창을 닫아 두었으면 말풍선으로 살짝
+  var sayTimer = null, sayRoom = '';
+  // 말풍선: 창을 닫아 두었을 때만. opt.stay - 저절로 닫지 않음 (답 기다리는 중), opt.room - 누르면 그 방으로 창을 연다
+  function say(text, opt) {
+    opt = opt || {};
     if (!text || !card.hidden) return;
-    sayEl.textContent = text.length > 70 ? text.slice(0, 70) + '…' : text;
-    sayEl.hidden = false;
+    var max = opt.full ? 600 : 160;
+    sayEl.textContent = text.length > max ? text.slice(0, max) + '…' : text;
+    sayEl.classList.toggle('wait', !!opt.stay);
+    sayEl.hidden = false; sayEl.scrollTop = 0;
+    sayRoom = opt.room || '';
     clearTimeout(sayTimer);
-    sayTimer = setTimeout(function () { sayEl.hidden = true; }, 7000);
+    if (!opt.stay) sayTimer = setTimeout(hideSay, Math.min(45000, Math.max(8000, text.length * 90)));   // 긴 답은 더 오래
   }
+  function hideSay() {
+    if (sayEl.matches(':hover')) { sayTimer = setTimeout(hideSay, 2000); return; }   // 읽는 중이면 기다린다
+    sayEl.hidden = true;
+  }
+  sayEl.addEventListener('click', function () { sayEl.hidden = true; open(sayRoom); });
   function useImage() {   // 그림 캐릭터: 내가 올린 그림 한 장이 통통 움직인다
     stopLive2D();
     var seq = l2dSeq;
@@ -621,6 +702,7 @@
   }).catch(function () {});
 
   vis();
+  state().then(drawMini).catch(function () {});
   function first() {   // 폰에서는 캐릭터를 불러오지도 않는다 (넓어지면 그때)
     if (phone()) return;
     if (PHONE && PHONE.removeEventListener) PHONE.removeEventListener('change', first);
