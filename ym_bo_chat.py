@@ -21,6 +21,21 @@ from plugins.metadata.base import BaseMetadataProvider
 
 from . import bochat, bookcard, l2dget, linkprev, localroom
 
+ONLINE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(bochat.PLUGIN_DIR))), "cache", "online")
+
+
+def mark_online(user):
+    """접속 중 표시: 사용자마다 빈 파일 하나의 시각만 바꾼다(이름은 해시). 바깥 도구가 '최근 5분 안에 바뀐 파일 수'로 접속자를 센다.
+    화면이 보이는 동안 watch.js가 15초마다 부르므로 웹 프로세스가 여럿이어도 맞는다."""
+    try:
+        os.makedirs(ONLINE_DIR, mode=0o755, exist_ok=True)
+        path = os.path.join(ONLINE_DIR, hashlib.sha256(user.encode("utf-8")).hexdigest()[:16])
+        with open(path, "a"):
+            pass
+        os.utime(path)
+    except OSError:      # 캐시 폴더에 쓸 수 없어도 채팅은 된다
+        pass
+
 log = logging.getLogger(__name__)
 HUB = None
 
@@ -411,6 +426,7 @@ class YmBoChatMetadataProvider(BaseMetadataProvider):
         admin = session.get("role") == "admin"
         if not user:
             return {"success": False, "error": "로그인이 필요합니다."}
+        mark_online(user)
         try:   # 서버 이름(설정이 비었을 때) = 사람들이 접속한 주소
             bochat.remember_host(request.headers.get("X-Forwarded-Host") or request.host)
         except Exception:  # noqa: BLE001 - 요청 밖이거나 주소를 몰라도 채팅은 된다
